@@ -103,6 +103,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", choices=["cpu","cuda"], required=True)
     parser.add_argument("--out", type=Path, default=Path("benchmark-results"))
+    parser.add_argument("--preloaded", action="store_true", help="Experimental in-process model execution")
     args = parser.parse_args()
     if args.device == "cpu":
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
@@ -113,6 +114,15 @@ def main():
     torch.set_num_threads(2)
     if torch.cuda.is_available() != (args.device == "cuda"):
         raise RuntimeError(f"Requested {args.device} not available")
+    models = None
+    model_load_seconds = None
+    if args.preloaded:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "experiments" / "zerogpu"))
+        from probe_models import load_models
+        load_start = time.monotonic()
+        models = load_models(args.device)
+        model_load_seconds = round(time.monotonic() - load_start, 3)
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="drumscribe-benchmark-") as tmp:
         root = Path(tmp)
@@ -130,7 +140,7 @@ def main():
             url="", job_dir=str(job), uploaded_media_path=str(source),
             uploaded_media_name="synthetic.wav", demucs_model="htdemucs",
             whisper_model="small", language="pt", base_dir=None,
-            github_token=None, progress_cb=progress)
+            github_token=None, progress_cb=progress, preloaded_models=models)
         elapsed = time.monotonic()-started
         for name in [result["musicxml"],result["midi"],result["zip"],*result["audio_mp3"].values()]:
             assert (job/name).stat().st_size > 0, name
@@ -152,6 +162,9 @@ def main():
             "versions":{p:importlib.metadata.version(p) for p in
                 ("torch","torchaudio","demucs","adtof-pytorch","openai-whisper","librosa","numpy","music21")},
             "pipeline_seconds":round(elapsed,3),"stage_seconds":timings,
+            "architecture":"preloaded" if args.preloaded else "default",
+            "model_load_seconds":model_load_seconds,
+            "cold_total_seconds":round(elapsed+(model_load_seconds or 0),3),
             "audio_seconds_per_processing_second":round(DURATION/elapsed,3),
             "bpm":result["bpm"],"measures":result["measures"],
             "offset_seconds":result["audio_offset_seconds"],
@@ -159,7 +172,7 @@ def main():
             "note_matching_tolerance_seconds":.1,"synthetic_note_metrics":compare(expected,actual),
             "peak_rss_python_mib":round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,1),
             "peak_rss_largest_child_mib":round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss/1024,1),
-            "limitations":"No singing or speech, no YouTube test. Model load/download included; dependency setup excluded. RSS values are separate process peaks on Linux, not total simultaneous memory. Synthetic note metrics do not establish real-song accuracy."
+            "limitations":"No singing or speech, no YouTube test. For preloaded architecture model load/download is reported separately; cold_total_seconds includes it. Dependency setup excluded. RSS values are separate process peaks on Linux, not total simultaneous memory. Synthetic note metrics do not establish real-song accuracy."
         }
         shutil.copyfile(job/result["musicxml"],args.out/"synthetic.musicxml")
         (args.out/"report.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")

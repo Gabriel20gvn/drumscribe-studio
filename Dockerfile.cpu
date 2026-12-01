@@ -1,0 +1,20 @@
+# Portable CPU deployment candidate; no production deployment implied.
+FROM python:3.10-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 CUDA_VISIBLE_DEVICES="" \
+    HOME=/home/drumscribe
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfile1 git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 drumscribe
+WORKDIR /app
+COPY requirements.txt .
+RUN python -m pip install --no-cache-dir torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu \
+    && printf 'torch==2.5.1\ntorchaudio==2.5.1\n' > /tmp/constraints.txt \
+    && python -m pip install --no-cache-dir -r requirements.txt -c /tmp/constraints.txt \
+    && python -m pip check && rm /tmp/constraints.txt
+COPY --chown=drumscribe:drumscribe . .
+RUN mkdir -p /app/jobs /app/library && chown drumscribe:drumscribe /app/jobs /app/library
+USER drumscribe
+EXPOSE 7860
+# Bind container port only; do not publish this unauthenticated API directly to the internet.
+CMD ["uvicorn","app:app","--host","0.0.0.0","--port","7860","--workers","1"]

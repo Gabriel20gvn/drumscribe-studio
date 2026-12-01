@@ -1,5 +1,7 @@
 """End-to-end HTTP smoke test against an isolated local DrumScribe container."""
 import argparse
+import os
+import base64
 import hashlib
 import json
 import math
@@ -49,13 +51,30 @@ def main():
     args = p.parse_args()
     base = args.base.rstrip("/")
     assert base.startswith("http://127.0.0.1:"), "This test must only run against an isolated loopback server"
-    def request(path, data=None, headers=None, method=None):
-        req = urllib.request.Request(base + path, data=data, headers=headers or {}, method=method)
+    password = os.environ.get("DRUMSCRIBE_TEST_PASSWORD")
+    auth = {"Authorization":"Basic "+base64.b64encode(("test:"+password).encode()).decode()} if password else {}
+    def request(path, data=None, headers=None, method=None, authenticated=True):
+        req = urllib.request.Request(base + path, data=data, headers={**(auth if authenticated else {}), **(headers or {})}, method=method)
         with urllib.request.urlopen(req, timeout=60) as response:
             return response.read()
     def get_json(path):
         return json.loads(request(path))
     assert get_json("/api/library")["items"] == [], "Test library must start empty"
+    def expect_error(code, path, **kwargs):
+        try:
+            request(path, **kwargs)
+        except urllib.error.HTTPError as e:
+            assert e.code == code, (path, e.code, code)
+        else:
+            raise AssertionError((path, code))
+    if password:
+        expect_error(401, "/", authenticated=False)
+        expect_error(401, "/api/library", headers={"Authorization":"Basic invalid"})
+        expect_error(403, "/api/library", headers={"Origin":"https://other.example"})
+        expect_error(405, "/api/library/anything", method="DELETE")
+        expect_error(413, "/api/process", data=b"x", headers={"Content-Length":str(33*1024*1024)}, method="POST")
+        expect_error(400, "/api/process", data=b"url=https%3A%2F%2Fexample.org",
+                     headers={"Content-Type":"application/x-www-form-urlencoded"}, method="POST")
     try:
         request("/api/process", data=b"", method="POST")
         raise AssertionError("Empty submission should not succeed")
@@ -72,6 +91,9 @@ def main():
     started = time.monotonic()
     response = json.loads(request("/api/process", data=b"".join(chunks), headers={"Content-Type":f"multipart/form-data; boundary={boundary}"}, method="POST"))
     job = response["job_id"]
+    if password:
+        expect_error(429, "/api/process", data=b"", method="POST")
+        expect_error(404, f"/api/files/{job}/uploaded_input.wav")
     history = []
     last = None
     while time.monotonic() - started < 720:
@@ -122,7 +144,7 @@ def main():
         assert hashlib.sha256(blob).hexdigest() == info["sha256"], name
     report = {"status":"passed","audio_seconds":24,"elapsed_seconds":round(time.monotonic()-started,2),
               "bpm":result["bpm"],"measures":result["measures"],"downloads":downloaded,
-              "history":history,"library_verified":True,"cloud_synced":False,
+              "history":history,"library_verified":True,"cloud_synced":False,"private_gate_tested":bool(password),
               "limitations":"Synthetic audio without singing; no YouTube, browser rendering, public hosting, or accuracy validation."}
     (args.out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps(report,indent=2),flush=True)

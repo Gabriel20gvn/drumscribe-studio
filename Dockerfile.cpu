@@ -8,9 +8,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfi
     && useradd -m -u 10001 drumscribe
 WORKDIR /app
 COPY requirements.txt .
-RUN python -m pip install --no-cache-dir torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu \
-    && printf 'torch==2.5.1\ntorchaudio==2.5.1\n' > /tmp/constraints.txt \
-    && python -m pip install --no-cache-dir -r requirements.txt -c /tmp/constraints.txt \
+RUN python -m pip install --no-cache-dir --upgrade pip --index-url https://pypi.org/simple \
+    && python -m pip install --no-cache-dir --no-deps torch==2.5.1+cpu torchaudio==2.5.1+cpu --index-url https://download.pytorch.org/whl/cpu \
+    && printf 'torch==2.5.1+cpu\ntorchaudio==2.5.1+cpu\n' > /tmp/constraints.txt \
+    && python -m pip install --no-cache-dir --index-url https://pypi.org/simple -r requirements.txt -c /tmp/constraints.txt \
     && python -m pip check && rm /tmp/constraints.txt
 COPY --chown=drumscribe:drumscribe . .
 RUN mkdir -p /app/jobs /app/library && chown drumscribe:drumscribe /app/jobs /app/library

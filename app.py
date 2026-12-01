@@ -39,6 +39,7 @@ app.mount("/vendor", StaticFiles(directory=os.path.join(BASE_DIR, "vendor")), na
 app.mount("/icons", StaticFiles(directory=os.path.join(BASE_DIR, "icons")), name="icons")
 
 JOBS: Dict[str, Dict[str, Any]] = {}
+PRIVATE_MODE = os.environ.get("DRUMSCRIBE_PRIVATE_MODE") == "1"
 
 
 def cleanup_old_jobs(max_age_seconds: int = 7200):
@@ -149,6 +150,16 @@ async def start_processing(
     has_media = media_file is not None and bool(media_file.filename)
     if not url.strip() and not has_media:
         raise HTTPException(status_code=400, detail="Informe um link ou envie um arquivo de áudio/vídeo.")
+
+    if PRIVATE_MODE:
+        if url.strip() or github_token.strip() or (cookies_file and cookies_file.filename):
+            raise HTTPException(status_code=400, detail="Ambiente privado: envie apenas um arquivo de áudio, sem URL, cookies ou token.")
+        if demucs_model not in {"htdemucs", "htdemucs_ft"} or whisper_model not in {"tiny", "base", "small"} or language not in {"pt", "en", "es", "auto"}:
+            raise HTTPException(status_code=400, detail="Configuração não permitida neste ambiente.")
+        if not has_media or os.path.splitext(media_file.filename)[1].lower() not in {".wav", ".mp3", ".flac", ".m4a", ".ogg"}:
+            raise HTTPException(status_code=400, detail="Formato de áudio não permitido.")
+        if len(os.listdir(get_library_root(BASE_DIR))) >= 20:
+            raise HTTPException(status_code=507, detail="Biblioteca experimental cheia; manutenção necessária.")
 
     job_id = uuid.uuid4().hex[:12]
     job_dir = os.path.join(JOBS_DIR, job_id)

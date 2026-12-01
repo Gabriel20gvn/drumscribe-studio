@@ -1,0 +1,40 @@
+name: DrumScribe portable CPU container test
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - 'Dockerfile.cpu'
+      - 'Dockerfile.cpu.dockerignore'
+      - '.github/workflows/cpu-container.yml'
+      - 'requirements.txt'
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build portable CPU image
+        run: docker build -f Dockerfile.cpu -t drumscribe-ci-cpu .
+      - name: Verify runtime isolation and dependencies
+        run: |
+          docker run --rm drumscribe-ci-cpu python -c 'import os,torch,app; assert os.getuid()!=0; assert not torch.cuda.is_available(); assert not os.listdir("/app/library"); print(torch.__version__)'
+      - name: Verify local HTTP server
+        run: |
+          docker run -d --name drumscribe-ci -p 127.0.0.1:7860:7860 drumscribe-ci-cpu
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:7860/openapi.json -o /tmp/drumscribe-openapi.json; then break; fi
+            sleep 2
+          done
+          python -c 'import json; d=json.load(open("/tmp/drumscribe-openapi.json")); assert "/api/process" in d["paths"]; assert "/api/status/{job_id}" in d["paths"]'
+          curl -fsS http://127.0.0.1:7860/api/library | python -c 'import json,sys; assert json.load(sys.stdin)["items"]==[]'
+          curl -fsS http://127.0.0.1:7860/ -o /tmp/drumscribe-index.html
+          test -s /tmp/drumscribe-index.html
+      - name: Container logs and cleanup
+        if: always()
+        run: |
+          docker logs drumscribe-ci || true
+          docker rm -f drumscribe-ci || true

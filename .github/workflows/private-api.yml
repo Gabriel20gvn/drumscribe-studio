@@ -1,0 +1,55 @@
+name: DrumScribe private API security test
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/private-api.yml'
+      - 'secure_app.py'
+      - 'app.py'
+      - 'Dockerfile.cpu'
+permissions:
+  contents: read
+jobs:
+  private-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build experimental container
+        run: docker build -f Dockerfile.cpu -t drumscribe-ci-private .
+      - name: Verify startup without configuration fails closed
+        run: |
+          if docker run --rm drumscribe-ci-private python -c 'import secure_app'; then
+            echo "Unexpected unauthenticated startup"; exit 1
+          fi
+      - name: Start authenticated loopback server and test it
+        run: |
+          export DRUMSCRIBE_TEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$DRUMSCRIBE_TEST_PASSWORD"
+          export DRUMSCRIBE_PASSWORD="$DRUMSCRIBE_TEST_PASSWORD"
+          docker run -d --name drumscribe-private-ci --memory=6g --cpus=2 \
+            -p 127.0.0.1:7860:7860 -e DRUMSCRIBE_USER=test -e DRUMSCRIBE_PASSWORD \
+            -e DRUMSCRIBE_ORIGIN=http://127.0.0.1:7860 drumscribe-ci-private \
+            uvicorn secure_app:app --host 0.0.0.0 --port 7860 --workers 1
+          ready=0
+          for i in $(seq 1 60); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7860/)" = 401 ]; then
+              ready=1; break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          python3 tests/api_container_smoke.py
+      - name: Save private API test report
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-api-test
+          path: api-test-results/
+          retention-days: 3
+      - name: Cleanup
+        if: always()
+        run: |
+          docker logs drumscribe-private-ci || true
+          docker rm -f drumscribe-private-ci || true

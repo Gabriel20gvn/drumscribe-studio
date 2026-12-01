@@ -1,0 +1,48 @@
+name: DrumScribe Docker API generation test
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/cpu-api-e2e.yml'
+      - 'tests/api_container_smoke.py'
+      - 'Dockerfile.cpu'
+permissions:
+  contents: read
+jobs:
+  api-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build CPU container
+        run: docker build -f Dockerfile.cpu -t drumscribe-ci-cpu .
+      - name: Start isolated server
+        run: |
+          docker run -d --name drumscribe-api-ci --memory=6g --cpus=2 -p 127.0.0.1:7860:7860 drumscribe-ci-cpu
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:7860/openapi.json -o /dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Generate score through HTTP and verify downloads
+        run: |
+          docker stats --format '{{json .}}' drumscribe-api-ci > /tmp/drumscribe-memory.jsonl &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          python3 tests/api_container_smoke.py
+          cp /tmp/drumscribe-memory.jsonl api-test-results/container-stats.jsonl
+      - name: Save synthetic score and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-api-e2e
+          path: api-test-results/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Logs and cleanup
+        if: always()
+        run: |
+          docker logs drumscribe-api-ci || true
+          docker inspect --format '{{json .State}}' drumscribe-api-ci || true
+          docker rm -f drumscribe-api-ci || true

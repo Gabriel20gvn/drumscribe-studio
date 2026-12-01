@@ -6,3 +6,8 @@ librosa==0.11.0
 soundfile>=0.12.1
 numpy==1.26.4
 adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch.git@85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9
+gradio==6.32.0
+music21==9.9.2
+scipy>=1.11.0
+yt-dlp>=2024.10.0
+requests>=2.31.0

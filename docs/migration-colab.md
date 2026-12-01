@@ -14,3 +14,17 @@
 
 ## Candidato portátil
 Dockerfile.cpu fixa PyTorch CPU e torchaudio compatíveis com baseline. Exclui músicas existentes e dados de trabalho do contexto de build. Não altera Dockerfile original, interface ou modelos. Instância local: build com docker build -f Dockerfile.cpu -t drumscribe-cpu . ; execução somente em loopback: docker run --rm -p 127.0.0.1:7860:7860 drumscribe-cpu. Não publicar a API atual diretamente na internet sem proteção. A biblioteca original do GitHub permanece intacta. Para testes locais de persistência, configurar volume separado antes de uso real.
+
+## 01/12/2026 — testes da API e segurança
+- [Docker inicial aprovado](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46755691760).
+- [API ponta a ponta aprovada](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46756409450): 24 s de áudio sintético em 52,28 s (inclui recuperação e verificação), 12 compassos, 120,06 BPM, 8 arquivos recuperados e conferidos com SHA-256, biblioteca isolada. Limite de 6 GiB e 2 vCPU, sem OOM. Não é teste de música real.
+- Perfil experimental `secure_app:app`: exige credenciais fortes via variáveis de ambiente, HTTPS no proxy em produção, origem exata, modo privado, 32 MiB de corpo, uma geração por vez, limite de 20 itens. Só aceita upload de formatos de áudio previstos; URL, cookies, tokens, exclusão remota e download de arquivos internos desativados. Não configurar credenciais no GitHub público ou no HTML. O Dockerfile original e a branch main não foram alterados. A imagem CPU ainda usa o modo local padrão; para o perfil privado, selecionar explicitamente `uvicorn secure_app:app --host 0.0.0.0 --port 7860 --workers 1` e configurar as três variáveis. Teste em CI com senha aleatória descartável.
+- Antes de expor publicamente: verificar limites de duração de áudio e recursos do FFmpeg, armazenamento/retensão, restrição de saída de rede e proteção contra tentativas repetidas, TLS, persistência, uso no navegador e expiração de credenciais; o perfil atual não é aprovação de produção. A desativação de links externos e sincronização é temporária, não uma substituição definitiva do Colab.
+
+## Hospedagem — pesquisa 01/12/2026
+- Hugging Face Docker/CPU Basic requer assinatura para criar novo Space; não atende. [Docs](https://huggingface.co/docs/hub/spaces-overview)
+- ZeroGPU: conta gratuita elegível (email verificado e mais de 30 dias) pode hospedar até dois Spaces Gradio. [Docs](https://huggingface.co/docs/hub/spaces-zerogpu). Candidato, requer adaptação do pipeline e teste de cotas, fila, autenticação e armazenamento. Não há Space criado nem conta autorizada nesta etapa.
+- Modal: Starter inclui créditos mensais, mas condições de meio de pagamento e excedentes precisam confirmação; não cadastrar cartão ou contratar. [Pricing](https://modal.com/pricing)
+- Koyeb free: 512 MiB, inadequado. [Docs](https://www.koyeb.com/docs)
+- GitHub Actions permanece apenas CI, não produção.
+- Nenhum provedor remoto foi contratado ou implantado. O aplicativo Colab permanece intacto; não realizar troca de backend antes de validar hospedagem e segurança.

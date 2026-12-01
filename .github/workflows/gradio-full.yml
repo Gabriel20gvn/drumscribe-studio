@@ -1,0 +1,68 @@
+name: DrumScribe Gradio full pipeline integration
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/gradio-full.yml'
+      - 'experiments/zerogpu/**'
+      - 'tests/gradio_full_smoke.py'
+      - 'processor.py'
+      - 'drum_timing.py'
+permissions:
+  contents: read
+concurrency:
+  group: gradio-full-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DRUMSCRIBE_GRADIO_TEST_CPU: '1'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      CUDA_VISIBLE_DEVICES: ''
+      PYTHONUNBUFFERED: '1'
+      GRADIO_ANALYTICS_ENABLED: 'False'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.13'
+      - name: Prepare standalone deployment package
+        run: python experiments/zerogpu/package_space.py "$RUNNER_TEMP/space-package"
+      - name: Install audio tools
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg libsndfile1
+      - name: Install exact CPU test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-deps torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r "$RUNNER_TEMP/space-package/requirements.txt"
+          python -m pip check
+      - name: Start isolated Gradio and verify generated files through API
+        run: |
+          python "$RUNNER_TEMP/space-package/app.py" > /tmp/drumscribe-gradio.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 100); do
+            if curl -fsS http://127.0.0.1:7860/config -o /dev/null; then ready=1; break; fi
+            if ! kill -0 "$server" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          timeout 600 python tests/gradio_full_smoke.py
+      - name: Save report and deployment candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-gradio-prototype
+          path: |
+            gradio-test-results/
+            ${{ runner.temp }}/space-package/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Show server log
+        if: always()
+        run: cat /tmp/drumscribe-gradio.log || true

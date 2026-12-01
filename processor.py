@@ -203,7 +203,7 @@ def download_youtube_wav(url: str, job_dir: str, cookies_path: Optional[str] = N
         )
 
 
-def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs") -> Dict[str, str]:
+def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs", preloaded=None) -> Dict[str, str]:
     stems_root = os.path.join(job_dir, "stems_out")
     os.makedirs(stems_root, exist_ok=True)
 
@@ -213,9 +213,31 @@ def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs") -
         "-o", stems_root,
         wav_path
     ]
-    subprocess.run(cmd, check=True)
-
     track_dir = os.path.join(stems_root, model, "raw_audio")
+    if preloaded is None:
+        subprocess.run(cmd, check=True)
+    else:
+        # Experimental in-process path; keep default CLI behavior unchanged.
+        from demucs.apply import apply_model
+        from demucs.audio import AudioFile, save_audio
+        device = next(preloaded.parameters()).device
+        if preloaded.samplerate != 44100:
+            raise ValueError("Unexpected model sample rate")
+        wav = AudioFile(wav_path).read(streams=0, samplerate=preloaded.samplerate, channels=preloaded.audio_channels)
+        ref = wav.mean(0)
+        std = ref.std()
+        if not torch.isfinite(std) or std.item() <= 0:
+            raise ValueError("Invalid or silent audio")
+        wav = (wav - ref.mean()) / std
+        with torch.inference_mode():
+            sources = apply_model(preloaded, wav[None], device=device, shifts=1,
+                                  split=True, overlap=.25, progress=False)[0]
+        sources = sources.cpu() * std + ref.mean()
+        os.makedirs(track_dir, exist_ok=True)
+        for source, name in zip(sources, preloaded.sources):
+            save_audio(source, os.path.join(track_dir, f"{name}.wav"),
+                       samplerate=preloaded.samplerate, clip="rescale",
+                       as_float=False, bits_per_sample=16)
     stems = {}
     for part in ["drums", "vocals", "bass", "other"]:
         p = os.path.join(track_dir, f"{part}.wav")
@@ -250,16 +272,20 @@ def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs") -
     return {"wav": stems, "mp3": mp3_stems}
 
 
-def _transcribe_drum_events_adtof(drums_wav: str, job_dir: str) -> Dict[str, List[float]]:
+def _transcribe_drum_events_adtof(drums_wav: str, job_dir: str, preloaded=None) -> Dict[str, List[float]]:
     """Run the trained five-class model in bounded chunks of the Demucs drum stem."""
     weights_path = get_default_weights_path()
     if not weights_path or not os.path.isfile(weights_path):
         raise RuntimeError("Pesos do ADTOF ausentes. Instale adtof-pytorch no ambiente do Colab.")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = create_frame_rnn_model(calculate_n_bins())
-    model = load_pytorch_weights(model, weights_path, strict=True)
-    model.eval().to(device)
+    if preloaded is None:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model = create_frame_rnn_model(calculate_n_bins())
+        model = load_pytorch_weights(model, weights_path, strict=True)
+        model.eval().to(device)
+    else:
+        model = preloaded
+        device = next(model.parameters()).device
     picker = PeakPicker(thresholds=FRAME_RNN_THRESHOLDS, fps=100)
     processor = create_adtof_processor()
     pitch_to_piece = {35: "kick", 38: "snare", 47: "tom", 42: "hihat", 49: "crash"}
@@ -507,7 +533,8 @@ def transcribe_drums_and_lyrics(
     job_dir: str,
     whisper_model_name: str = "small",
     language: str = "pt",
-    progress_cb: Optional[Callable[[int, str], None]] = None
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+    preloaded_models=None
 ) -> Dict[str, Any]:
     if progress_cb:
         progress_cb(60, "Analisando andamento (BPM) e golpes de bateria com ADTOF...")
@@ -526,7 +553,7 @@ def transcribe_drums_and_lyrics(
     sec_per_16th = sec_per_beat / 4.0
     sec_per_measure = sec_per_beat * 4.0
 
-    drum_events = _transcribe_drum_events_adtof(drums_wav, job_dir)
+    drum_events = _transcribe_drum_events_adtof(drums_wav, job_dir, preloaded_models[1] if preloaded_models is not None else None)
     ghost_snare_times = _detect_ghost_snare_times(
         y, sr, drum_events["snare"], drum_events["crash"]
     )
@@ -555,7 +582,7 @@ def transcribe_drums_and_lyrics(
     if vocals_wav and os.path.exists(vocals_wav):
         if progress_cb:
             progress_cb(75, f"Transcrevendo letra com Whisper ({whisper_model_name}) e alinhando compassos...")
-        w_model = whisper.load_model(whisper_model_name)
+        w_model = preloaded_models[2] if preloaded_models is not None else whisper.load_model(whisper_model_name)
         lang_arg = None if language == "auto" else language
         result = w_model.transcribe(
             vocals_wav,
@@ -878,7 +905,8 @@ def process_full_pipeline(
     base_dir: Optional[str] = None,
     github_token: Optional[str] = None,
     github_repo: str = "Gabriel20gvn/drumscribe-studio",
-    progress_cb: Optional[Callable[[int, str], None]] = None
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+    preloaded_models=None
 ) -> Dict[str, Any]:
     if uploaded_media_path and os.path.exists(uploaded_media_path):
         if progress_cb:
@@ -893,7 +921,9 @@ def process_full_pipeline(
 
     if progress_cb:
         progress_cb(30, f"Separando instrumentos com Demucs ({demucs_model})...")
-    stems = separate_with_demucs(wav_path, job_dir, model=demucs_model)
+    if preloaded_models is not None and (demucs_model != "htdemucs" or whisper_model != "small"):
+        raise ValueError("Preloaded models require htdemucs and small")
+    stems = separate_with_demucs(wav_path, job_dir, model=demucs_model, preloaded=preloaded_models[0] if preloaded_models is not None else None)
 
     drums_wav = stems["wav"].get("drums")
     vocals_wav = stems["wav"].get("vocals")
@@ -907,7 +937,8 @@ def process_full_pipeline(
         job_dir=job_dir,
         whisper_model_name=whisper_model,
         language=language,
-        progress_cb=progress_cb
+        progress_cb=progress_cb,
+        preloaded_models=preloaded_models
     )
 
     if progress_cb:

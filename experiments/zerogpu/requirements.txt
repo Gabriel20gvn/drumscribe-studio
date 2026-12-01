@@ -1,0 +1,8 @@
+torch==2.8.0
+torchaudio==2.8.0
+demucs==4.1.0
+openai-whisper==20250625
+librosa==0.11.0
+soundfile>=0.12.1
+numpy==1.26.4
+adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch.git@85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9

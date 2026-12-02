@@ -89,7 +89,15 @@ jobs:
         run: |
           mkdir -p studio-results
           docker logs drumscribe-studio-ci > studio-results/server-final.log 2>&1 || true
-          docker inspect --format '{{json .State}}' drumscribe-studio-ci || true
+          # Capture live cgroup data before cleanup, including failed generation.
+          # Diagnostic failures must not hide the original test result.
+          if docker inspect drumscribe-studio-ci >/dev/null 2>&1; then
+            docker inspect --format '{{json .State}}' drumscribe-studio-ci > studio-results/container-final-state.json
+            docker exec -i drumscribe-studio-ci python - < tests/studio_cgroup.py > studio-results/cgroup-final.txt 2>&1 || true
+            docker exec drumscribe-studio-ci sh -c 'for f in memory.max memory.swap.max memory.current memory.peak memory.events cpu.max; do echo "=== $f"; cat "/sys/fs/cgroup/$f"; done' > studio-results/cgroup-final-raw.txt 2>&1 || true
+            cat studio-results/container-final-state.json
+            cat studio-results/cgroup-final-raw.txt
+          fi
           docker rm -f drumscribe-studio-ci || true
           docker volume rm drumscribe-ci-data drumscribe-ci-cache || true
       - name: Save synthetic diagnostics only

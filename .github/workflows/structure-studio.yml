@@ -1,0 +1,90 @@
+name: DrumScribe experimental local studio browser E2E
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/structure-studio.yml'
+      - 'experiments/structure/studio*.py'
+      - 'experiments/structure/studio.js'
+      - 'experiments/structure/serve_studio.py'
+      - 'experiments/structure/library_api.py'
+      - 'experiments/structure/index.html'
+      - 'tests/studio_browser.cjs'
+      - 'tests/studio_fixture.py'
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.13'
+      - name: Verify audio tools
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg libsndfile1
+          fi
+      - name: Install original pipeline
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-deps torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          printf 'torch==2.8.0+cpu\ntorchaudio==2.8.0+cpu\nnumpy==1.26.4\nlibrosa==0.11.0\n' > /tmp/pipeline-constraints.txt
+          python -m pip install -r requirements.txt -c /tmp/pipeline-constraints.txt
+          python -m pip check
+      - name: Install isolated structure research dependencies
+        run: |
+          python -m venv --system-site-packages "$RUNNER_TEMP/structure-venv"
+          "$RUNNER_TEMP/structure-venv/bin/python" -m pip install -c /tmp/pipeline-constraints.txt 'all-in-one-infer @ git+https://github.com/openmirlab/all-in-one-infer.git@c83bc00800fe5e6edf568ace427fd35587d7d567'
+          "$RUNNER_TEMP/structure-venv/bin/python" -m pip check
+          echo "DRUMSCRIBE_STRUCTURE_PYTHON=$RUNNER_TEMP/structure-venv/bin/python" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install browser test tools
+        run: |
+          python -m pip install httpx==0.28.1
+          npm install --no-save --ignore-scripts --no-package-lock playwright@1.56.1
+          if command -v google-chrome >/dev/null; then
+            echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            npx playwright install chromium
+          fi
+      - name: Existing library API regression
+        run: python -m unittest discover -s tests -p test_section_library.py -v
+      - name: Real local generator, authenticated mobile browser, persistent edits
+        run: |
+          export DRUMSCRIBE_USER=ci-user
+          export DRUMSCRIBE_PASSWORD="$(python -c 'import secrets;print(secrets.token_hex(24))')"
+          echo "::add-mask::$DRUMSCRIBE_PASSWORD"
+          export DRUMSCRIBE_ORIGIN=http://127.0.0.1:8765
+          export DRUMSCRIBE_RESEARCH_ONLY=1
+          export DRUMSCRIBE_EXPERIMENT_ROOT="$RUNNER_TEMP/studio-isolated"
+          export STUDIO_FIXTURE="$RUNNER_TEMP/fixture.wav"
+          python tests/studio_fixture.py "$STUDIO_FIXTURE"
+          python -m uvicorn experiments.structure.serve_studio:app --host 127.0.0.1 --port 8765 > /tmp/studio.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat /tmp/studio.log' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then break; fi
+            sleep 1
+          done
+          timeout 720 node tests/studio_browser.cjs
+      - name: Save synthetic browser diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-local-studio
+          path: studio-results/
+          retention-days: 3
+          if-no-files-found: warn

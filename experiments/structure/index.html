@@ -157,7 +157,7 @@ async function openScore(data,bars,meta,segments){
  if(request!==loadingId)return false;
  fingerprint=id;palette=defaults();$("enabled").checked=true;syncColors();
  // Do not carry an audio file from the preceding score to a different one.
- if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null;audio.removeAttribute("src");audio.load();$("audio-file").value=""}
+ if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=null;audio.removeAttribute("src");audio.load();$("audio-file").value=""
  renderReady=false;
  show(bars,meta,segments);loadStaff(data);
  $("save-sections").disabled=!id;

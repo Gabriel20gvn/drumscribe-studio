@@ -18,6 +18,17 @@ def main():
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"zerogpu"))
     from probe_models import load_models
     def progress(stage):
+        # cgroup counters include descendants and file cache; phase markers delimit samples.
+        try:
+            root=Path("/sys/fs/cgroup")
+            stats=dict(line.split() for line in (root/"memory.stat").read_text().splitlines())
+            print("STUDIO_PHASE "+json.dumps({"stage":stage,"monotonic":time.monotonic(),
+                "current_bytes":int((root/"memory.current").read_text()),
+                "peak_bytes":int((root/"memory.peak").read_text()),
+                "anon_bytes":int(stats.get("anon",0)),"file_bytes":int(stats.get("file",0)),
+                "worker_peak_rss_mib":round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,1)}),flush=True)
+        except (OSError,ValueError):
+            pass
         temp=job/"phase.tmp";temp.write_text(stage);temp.replace(job/"phase.txt")
     with wave.open(str(job/"upload.wav"),"rb") as source:
         audio_seconds=source.getnframes()/source.getframerate()
@@ -42,7 +53,7 @@ def main():
     pipeline_started=time.monotonic()
     result=process_full_pipeline(url="",job_dir=str(job),uploaded_media_path=str(job/"upload.wav"),
         uploaded_media_name="audio.wav",preloaded_models=models,base_dir=None,github_token=None,
-        progress_cb=lambda pct,msg:progress(f"Gerando partitura · {pct}%"))
+        progress_cb=lambda pct,msg:progress(f"Gerando partitura · {pct}% · {msg}"))
     if result.get("cloud_synced") or result.get("library_id"):raise RuntimeError("Unexpected publication")
     pipeline_seconds=time.monotonic()-pipeline_started
     del models

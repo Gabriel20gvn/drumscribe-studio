@@ -49,7 +49,11 @@ class Studio:
         self.jobs=root/"jobs";self.jobs.mkdir(exist_ok=True)
         require(not self.library.is_symlink() and not self.jobs.is_symlink(),"Pastas experimentais inválidas")
         self.store=SectionStore(self.library,root/"metadata"/"sections.sqlite")
-        self.worker_python=str(Path(worker_python).resolve(strict=True))
+        # Preserve the venv executable path: resolving symlinks can silently select
+        # the base Python and bypass the isolated environment's pyvenv.cfg.
+        self.worker_python=os.path.abspath(os.path.expanduser(worker_python))
+        require(Path(self.worker_python).is_file() and os.access(self.worker_python,os.X_OK),
+                "Python do ambiente de estrutura indisponível")
         self.lock=threading.Lock();self.state={"status":"idle"}
     def start(self,data,title):
         check_wav(data)
@@ -104,20 +108,25 @@ class Studio:
                   "audio_offset_seconds":r["audio_offset_seconds"]}
             (staged/"meta.json").write_text(json.dumps(meta,ensure_ascii=False))
             record=None
+            section_diagnostic=data.get("section_error_type") or "analysis_unavailable"
             if data["section_status"]=="passed":
                 try:
                     raw=job/"drumscribe-sections.json"
                     require(raw.stat().st_size<=MAX_RECORD,"Invalid record")
                     record=self.store.validate(json.loads(raw.read_text()),hashlib.sha256((staged/r["musicxml"]).read_bytes()).hexdigest(),
                             {"bpm":meta["bpm"],"offset":meta["audio_offset_seconds"],"measures":meta["measures"]})
-                except Exception:record=None
+                except Exception as exc:
+                    section_diagnostic="record_validation:"+type(exc).__name__
+                    record=None
             staged.rename(self.library/item);published=True
             saved=False
             if record is not None:
                 try:self.store.save(item,record,0);saved=True
-                except Exception:pass
+                except Exception as exc:section_diagnostic="record_save:"+type(exc).__name__
+            if not saved:print("Section fallback:",section_diagnostic,flush=True)
             state={"status":"completed","id":item,"sections":"suggested" if saved else "manual",
                    "measures":meta["measures"],"bpm":meta["bpm"]}
+            if not saved:state["section_diagnostic"]=section_diagnostic
         except Exception as exc:
             print("Experimental worker failure:",type(exc).__name__,str(exc)[:160],flush=True)
             if published:state={"status":"completed","id":item,"sections":"manual"}

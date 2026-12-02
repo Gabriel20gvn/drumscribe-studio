@@ -19,7 +19,8 @@ const fs=require("node:fs");
   await page.locator("#studio-generate").click();
   await page.waitForFunction(()=>document.getElementById("studio-status").textContent.includes("Partitura pronta"),{},{timeout:620000});
   const s=await (await ctx.request.get(origin+"/api/studio/status")).json();
-  assert.equal(s.status,"completed");assert.equal(s.sections,"suggested");assert.ok(s.measures>0);
+  console.log("Generation result",JSON.stringify(s));
+  assert.equal(s.status,"completed");assert.equal(s.sections,"suggested",JSON.stringify(s));assert.ok(s.measures>0);
   await page.locator("#studio-open").click();
   await page.waitForFunction(id=>remote?.id===id&&renderReady,s.id,{timeout:30000});
   assert.equal(await page.evaluate(()=>remote.revision),1);
@@ -49,6 +50,6 @@ const fs=require("node:fs");
   await page.screenshot({path:"studio-results/mobile.png"});
   fs.writeFileSync("studio-results/report.json",JSON.stringify({status:"passed",measures:s.measures,bpm:s.bpm,section_status:s.sections,revision:2,score_unchanged:true,audio_playable:true,authenticated:true,limitations:"Synthetic local research fixture only"},null,2));
   console.log("PASS",JSON.stringify(s));
- }catch(e){console.error("Browser errors",errors);console.error("Status",await page.locator("#studio-status").textContent().catch(()=>null));throw e}
+  }catch(e){console.error("Browser errors",errors);console.error("Status",await page.locator("#studio-status").textContent().catch(()=>null));fs.mkdirSync("studio-results",{recursive:true});await page.screenshot({path:"studio-results/failure.png"}).catch(()=>{});throw e}
  finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

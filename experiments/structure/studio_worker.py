@@ -23,5 +23,5 @@ def main():
     if result.get("cloud_synced") or result.get("library_id"):raise RuntimeError("Unexpected publication")
     progress("Identificando seções musicais")
     analysis=add_sections(result,job,os.environ["DRUMSCRIBE_STRUCTURE_PYTHON"],research_only=True,timeout=180)
-    (job/"result.json").write_text(json.dumps({"result":result,"section_status":analysis["status"]}))
+    (job/"result.json").write_text(json.dumps({"result":result,"section_status":analysis["status"],"section_error_type":analysis.get("error_type")}))
 if __name__=="__main__":main()

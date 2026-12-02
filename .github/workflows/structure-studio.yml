@@ -11,6 +11,7 @@ on:
       - 'experiments/structure/index.html'
       - 'tests/studio_browser.cjs'
       - 'tests/studio_fixture.py'
+      - 'tests/test_studio_environment.py'
 permissions:
   contents: read
 jobs:
@@ -62,6 +63,17 @@ jobs:
           fi
       - name: Existing library API regression
         run: python -m unittest discover -s tests -p test_section_library.py -v
+      - name: Verify actual isolated Python selection
+        run: |
+          python -m unittest discover -s tests -p test_studio_environment.py -v
+          python - <<'PY'
+          import os, subprocess, tempfile
+          from pathlib import Path
+          from experiments.structure.studio_api import Studio
+          with tempfile.TemporaryDirectory() as temp:
+              studio=Studio(Path(temp)/"studio",os.environ["DRUMSCRIBE_STRUCTURE_PYTHON"])
+              subprocess.run([studio.worker_python,"-c","import sys, allin1_infer; assert sys.prefix != sys.base_prefix; print('Isolated All-in-One import OK')"],check=True)
+          PY
       - name: Real local generator, authenticated mobile browser, persistent edits
         run: |
           export DRUMSCRIBE_USER=ci-user

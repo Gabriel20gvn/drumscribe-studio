@@ -44,11 +44,12 @@ jobs:
           node-version: '24'
       - name: Build isolated CPU research image
         run: docker build -f Dockerfile.studio-research -t drumscribe-studio-ci .
-      - name: Prepare synthetic fixture and browser
+      - name: Prepare licensed Gospel fixture and browser
         run: |
           python -m pip install numpy==1.26.4 soundfile==0.13.1 fastapi==0.115.12
           python -m unittest discover -s tests -p test_studio_failures.py -v
-          python -c 'import hashlib; from benchmark_pipeline import fixture; p="fixture.wav"; fixture(p); assert hashlib.sha256(open(p,"rb").read()).hexdigest()=="cfcd6e99cd802d0a0426c9234c921a6e5b6b93eae6b77a4cabc93d83230fb889"'
+          curl --fail --location --retry 3 --output fixture.wav 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/audio/full_mix/MusicDelta_Gospel_MIX.wav'
+          python -c 'import hashlib,soundfile as sf; b=open("fixture.wav","rb").read(); assert hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()=="710052e6d696f807f02296492cd0dca4387df999"; print(sf.info("fixture.wav"))'
           npm install --no-save --ignore-scripts --no-package-lock playwright@1.56.1
           if command -v google-chrome >/dev/null; then
             echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
@@ -63,7 +64,7 @@ jobs:
           export DRUMSCRIBE_ORIGIN=http://127.0.0.1:8765
           export DRUMSCRIBE_RESEARCH_ONLY=1
           export DRUMSCRIBE_STUDIO_MODE=split
-          export STUDIO_EXPECT_FULL=1
+          export STUDIO_EXPECT_FULL=0
           export STUDIO_FIXTURE="$PWD/fixture.wav"
           mkdir -p studio-results
           docker volume create drumscribe-ci-data
@@ -130,6 +131,8 @@ jobs:
           p=Path("studio-results/report.json")
           report=json.loads(p.read_text())
           report["container_recreated_with_persistent_volume"]=True
+          report["fixture"]="MusicDelta_Gospel_MIX (MDB Drums, CC BY-NC-SA 4.0)"
+          report["limitations"]="Real annotated recording; this run checks integration and resource usage, not transcription accuracy. RSS sampling may miss brief peaks."
           report["cgroup"]=json.loads(Path("studio-results/cgroup-generation.json").read_text())
           p.write_text(json.dumps(report,indent=2))
           print("Restricted container report",json.dumps(report))
@@ -150,11 +153,11 @@ jobs:
           fi
           docker rm -f drumscribe-studio-ci || true
           docker volume rm drumscribe-ci-data drumscribe-ci-cache || true
-      - name: Save synthetic diagnostics only
+      - name: Save research diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: drumscribe-studio-${{ env.STUDIO_MEMORY_GIB }}gib
+          name: drumscribe-gospel-${{ env.STUDIO_MEMORY_GIB }}gib
           path: studio-results/
           retention-days: 3
           if-no-files-found: warn

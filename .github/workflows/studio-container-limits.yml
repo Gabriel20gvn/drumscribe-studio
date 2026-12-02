@@ -172,6 +172,15 @@ jobs:
               matched=sum(v["matched"] for v in scores.values())
               metrics["tolerance_sensitivity"][str(tolerance)]={"matched":matched,"precision":matched/len(actual),"recall":matched/len(expected),"f1":2*matched/(len(actual)+len(expected)),"per_class":scores}
           metrics["unmatched_tom_seconds"]=[t for piece,t in actual if piece=="tom"]
+          first=min(t for _,t in expected)
+          last=max(t for _,t in expected)
+          metrics["reference_span_seconds"]=[first,last]
+          metrics["detections_outside_reference_span"]={"before":[{"class":piece,"seconds":t} for piece,t in actual if t<first-.05],"after":[{"class":piece,"seconds":t} for piece,t in actual if t>last+.05]}
+          metrics["within_reference_span_diagnostic"]={}
+          inside=[(piece,t) for piece,t in actual if first-.05<=t<=last+.05]
+          scores=compare(expected,inside,.05)
+          matched=sum(v["matched"] for v in scores.values())
+          metrics["within_reference_span_diagnostic"]={"detected":len(inside),"matched":matched,"f1":2*matched/(len(inside)+len(expected)),"per_class":scores,"warning":"Diagnostic only: uses ground-truth boundaries, not a deployable filter or replacement for full-track metrics."}
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
           print("GOSPEL_NOTE_METRICS",json.dumps(metrics))

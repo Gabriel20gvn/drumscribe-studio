@@ -20,6 +20,7 @@ on:
       - 'processor.py'
       - 'tests/studio_cgroup.py'
       - 'experiments/structure/studio_worker.py'
+      - 'experiments/structure/studio_api.py'
       - 'tests/test_studio_failures.py'
 permissions:
   contents: read
@@ -119,7 +120,7 @@ jobs:
           docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-generation.json
           docker exec drumscribe-studio-ci python -m pip freeze > studio-results/pipeline-dependencies.txt
           docker exec drumscribe-studio-ci /opt/structure-venv/bin/python -m pip freeze > studio-results/structure-dependencies.txt
-          docker exec drumscribe-studio-ci python -c 'from pathlib import Path; p=list(Path("/data").rglob("research_raw_drum_events.json")); assert len(p)==1,p; print(p[0].read_text())' > studio-results/raw-drum-events.json
+          docker exec drumscribe-studio-ci cat /data/studio/research_raw_drum_events.json > studio-results/raw-drum-events.json
           docker logs drumscribe-studio-ci > studio-results/server-first.log 2>&1
           docker inspect --format '{{.State.OOMKilled}}' drumscribe-studio-ci | grep -x false
           docker rm -f drumscribe-studio-ci

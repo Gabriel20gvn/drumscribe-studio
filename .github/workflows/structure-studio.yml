@@ -6,6 +6,10 @@ on:
       - '.github/workflows/structure-studio.yml'
       - 'experiments/structure/studio_api.py'
       - 'experiments/structure/studio_worker.py'
+      - 'experiments/structure/studio_coordinator.py'
+      - 'experiments/structure/studio_memory.py'
+      - 'tests/test_studio_memory.py'
+      - 'tests/compare_studio_memory.py'
       - 'experiments/structure/pipeline_sections.py'
       - 'experiments/structure/studio.js'
       - 'experiments/structure/serve_studio.py'
@@ -21,7 +25,7 @@ permissions:
 jobs:
   research:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       CUDA_VISIBLE_DEVICES: ''
       OMP_NUM_THREADS: '2'
@@ -76,6 +80,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_studio_environment.py -v
           python -m unittest discover -s tests -p test_studio_limits.py -v
+          python -m unittest discover -s tests -p test_studio_memory.py -v
           python - <<'PY'
           import os, subprocess, tempfile
           from pathlib import Path
@@ -91,7 +96,8 @@ jobs:
           echo "::add-mask::$DRUMSCRIBE_PASSWORD"
           export DRUMSCRIBE_ORIGIN=http://127.0.0.1:8765
           export DRUMSCRIBE_RESEARCH_ONLY=1
-          export DRUMSCRIBE_EXPERIMENT_ROOT="$RUNNER_TEMP/studio-isolated"
+          export DRUMSCRIBE_EXPERIMENT_ROOT="$RUNNER_TEMP/studio-baseline"
+          export DRUMSCRIBE_STUDIO_MODE=combined
           export STUDIO_FIXTURE="$RUNNER_TEMP/fixture.wav"
           export STUDIO_EXPECT_FULL=1
           python -c 'import os,hashlib; from benchmark_pipeline import fixture; p=os.environ["STUDIO_FIXTURE"]; fixture(p); print("Fixture SHA256:",hashlib.sha256(open(p,"rb").read()).hexdigest())'
@@ -103,6 +109,21 @@ jobs:
             sleep 1
           done
           timeout 1320 node tests/studio_browser.cjs
+          kill "$server"
+          wait "$server" || true
+          mkdir -p "$RUNNER_TEMP/studio-baseline-results"
+          mv studio-results/* "$RUNNER_TEMP/studio-baseline-results/"
+          export DRUMSCRIBE_EXPERIMENT_ROOT="$RUNNER_TEMP/studio-isolated"
+          export DRUMSCRIBE_STUDIO_MODE=split
+          python -m uvicorn experiments.structure.serve_studio:app --host 127.0.0.1 --port 8765 >> /tmp/studio.log 2>&1 &
+          server=$!
+          for i in $(seq 1 30); do
+            if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then break; fi
+            sleep 1
+          done
+          timeout 1320 node tests/studio_browser.cjs
+          mv "$RUNNER_TEMP/studio-baseline-results" studio-results/baseline
+          PYTHONPATH=. python tests/compare_studio_memory.py
           kill "$server"
           wait "$server" || true
           python -m uvicorn experiments.structure.serve_studio:app --host 127.0.0.1 --port 8765 >> /tmp/studio.log 2>&1 &

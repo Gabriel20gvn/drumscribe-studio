@@ -33,6 +33,9 @@ def main():
     pipeline_seconds=time.monotonic()-pipeline_started
     del models
     gc.collect()
+    if "--pipeline-only" in sys.argv[2:]:
+        (job/"pipeline-result.json").write_text(json.dumps({"result":result,"performance":{"audio_seconds":round(audio_seconds,3),"model_load_seconds":round(load_seconds,3),"pipeline_seconds":round(pipeline_seconds,3),"peak_worker_rss_mib":round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,1),"peak_largest_child_rss_mib":round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss/1024,1)}}))
+        return
     progress("Identificando seções musicais")
     analysis=add_sections(result,job,os.environ["DRUMSCRIBE_STRUCTURE_PYTHON"],research_only=True,timeout=480)
     performance={"audio_seconds":round(audio_seconds,3),

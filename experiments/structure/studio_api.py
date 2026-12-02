@@ -16,6 +16,7 @@ import wave
 import zipfile
 from fastapi import BackgroundTasks, Depends, Request
 from fastapi.responses import FileResponse
+from .studio_memory import MemorySample
 from .library_store import SectionStore,StoreError,require,MAX_XML,MAX_RECORD
 
 REPO=Path(__file__).resolve().parents[2]
@@ -39,7 +40,9 @@ def check_wav(data):
     except (wave.Error,EOFError,ZeroDivisionError) as exc:raise StoreError(415,"WAV inválido") from exc
 
 class Studio:
-    def __init__(self,root,worker_python):
+    def __init__(self,root,worker_python,mode="split"):
+        require(mode in ("combined","split"),"Modo experimental inválido")
+        self.mode=mode
         root=Path(root).resolve()
         require(not root.is_relative_to(REPO),"Use uma pasta privada fora do repositório")
         root.mkdir(parents=True,exist_ok=True)
@@ -89,13 +92,15 @@ class Studio:
             env={k:v for k,v in os.environ.items() if k in {"PATH","HOME","USERPROFILE","SYSTEMROOT","TMPDIR","TEMP","TMP","VIRTUAL_ENV","LD_LIBRARY_PATH","XDG_CACHE_HOME","HF_HOME","TORCH_HOME","LANG","LC_ALL"}}
             env.update(PYTHONPATH=str(REPO),CUDA_VISIBLE_DEVICES="",OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",
                        DRUMSCRIBE_STRUCTURE_PYTHON=self.worker_python,HF_HUB_DISABLE_TELEMETRY="1")
-            with subprocess.Popen([sys.executable,"-m","experiments.structure.studio_worker",str(job)],
+            module="experiments.structure.studio_coordinator" if self.mode=="split" else "experiments.structure.studio_worker"
+            with MemorySample(os.getpid()) as memory, subprocess.Popen([sys.executable,"-m",module,str(job)],
                     cwd=REPO,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:
                 try:code=proc.wait(timeout=WORKER_TIMEOUT)
                 except subprocess.TimeoutExpired:
                     os.killpg(proc.pid,signal.SIGKILL);proc.wait();raise RuntimeError("Worker timeout")
                 if code:raise RuntimeError("Worker failed")
             data=json.loads((job/"result.json").read_text());r=data["result"]
+            data.setdefault("performance",{}).update(memory.report(),architecture=self.mode)
             require(r["musicxml"]=="partitura_bateria.musicxml" and r["midi"]=="partitura_bateria.mid","Unexpected output")
             require(r["zip"]=="audio_kit_bateria.zip" and set(r["audio_mp3"].values())==AUDIO_NAMES,"Unexpected audio outputs")
             names=[r["musicxml"],r["midi"],r["zip"],*sorted(AUDIO_NAMES)]
@@ -150,7 +155,7 @@ class Studio:
             require(int(length)<=MAX_UPLOAD,"Limite de 64 MiB",413)
             body=bytearray()
             async for chunk in request.stream():
-                require(len(body)+len(chunk)<=MAX_UPLOAD,"Limite de 16 MiB",413);body.extend(chunk)
+                require(len(body)+len(chunk)<=MAX_UPLOAD,"Limite de 64 MiB",413);body.extend(chunk)
             require(len(body)==int(length),"Tamanho inválido")
             title=title.strip()[:100] or "Música experimental"
             item=self.start(bytes(body),title)

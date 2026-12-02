@@ -23,6 +23,10 @@ const fs=require("node:fs");
   assert.equal(s.status,"completed");assert.equal(s.sections,"suggested",JSON.stringify(s));assert.ok(s.measures>0);
   assert.ok(s.performance.worker_total_seconds>0);
   assert.ok(s.performance.peak_worker_rss_mib>0);
+  assert.ok(s.performance.sampled_server_tree_rss_mib>0);
+  assert.ok(s.performance.rss_samples>1);
+  assert.equal(s.performance.architecture,process.env.DRUMSCRIBE_STUDIO_MODE||"split");
+  if(s.performance.architecture==="split"){assert.equal(s.performance.stages_sequential,true);assert.equal(s.performance.original_output_hashes_verified,true);}
   if(process.env.STUDIO_EXPECT_FULL==="1"){assert.equal(s.performance.audio_seconds,300);assert.ok(Math.abs(s.bpm-120)<2);assert.ok(Math.abs(s.measures-150)<=2);}
   assert.ok(s.output_bytes>0);
   await page.locator("#studio-open").click();
@@ -53,7 +57,8 @@ const fs=require("node:fs");
   assert.deepEqual(errors,[]);
   fs.mkdirSync("studio-results",{recursive:true});
   await page.screenshot({path:"studio-results/mobile.png"});
-  fs.writeFileSync("studio-results/report.json",JSON.stringify({status:"passed",id:s.id,measures:s.measures,bpm:s.bpm,section_status:s.sections,revision:2,score_unchanged:true,score_sha256:require("node:crypto").createHash("sha256").update(score).digest("hex"),audio_playable:true,authenticated:true,output_bytes:s.output_bytes,performance:s.performance,limitations:"Synthetic local research fixture only; peak RSS figures are separate process maxima"},null,2));
+  fs.writeFileSync("studio-results/score.musicxml",score);
+  fs.writeFileSync("studio-results/report.json",JSON.stringify({status:"passed",id:s.id,measures:s.measures,bpm:s.bpm,section_status:s.sections,revision:2,score_unchanged:true,score_sha256:require("node:crypto").createHash("sha256").update(score).digest("hex"),audio_playable:true,authenticated:true,output_bytes:s.output_bytes,performance:s.performance,limitations:"Synthetic local research fixture only; sampled aggregate RSS may double count shared pages and miss brief peaks"},null,2));
   console.log("PASS",JSON.stringify(s));
   }catch(e){console.error("Browser errors",errors);console.error("Status",await page.locator("#studio-status").textContent().catch(()=>null));fs.mkdirSync("studio-results",{recursive:true});await page.screenshot({path:"studio-results/failure.png"}).catch(()=>{});throw e}
  finally{await browser.close()}

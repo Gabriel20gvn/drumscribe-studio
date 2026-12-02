@@ -24,6 +24,11 @@ const fs=require("node:fs");
   const anonymous=await browser.newContext();
   assert.equal((await anonymous.request.get(origin+"/api/section-library")).status(),401);
   await anonymous.close();
+  const font=await a.request.get(origin+"/vendor/alphatab/font/Bravura.woff2");
+  assert.equal(font.status(),200,"Authenticated music font must be served");
+  assert.ok((await font.body()).length>1000);
+  assert.equal((await a.request.get(origin+"/vendor/alphatab/font/unknown.woff2")).status(),404);
+  console.log("Authenticated music font route verified");
   for(const page of pages){
    await page.goto(origin+"/experiments/structure/");
    await page.waitForFunction(()=>renderReady);
@@ -69,6 +74,7 @@ const fs=require("node:fs");
   fs.writeFileSync("section-sync-results/report.json",JSON.stringify({status:"passed",clients:2,revision:2,conflict_preserved:true,score_isolation:true,private_assets:true,limitations:"Synthetic local loopback; no production server or cloud storage"},null,2));
  }catch(e){
   console.error("Browser diagnostics",JSON.stringify(errors));
+  for(const page of pages)console.log("Preview state:",await page.evaluate(()=>({status:document.getElementById("status")?.textContent,staff:document.getElementById("staff-status")?.textContent,library:document.getElementById("library-status")?.textContent,ready:typeof renderReady==="undefined"?null:renderReady})).catch(()=>null));
   fs.mkdirSync("section-sync-results",{recursive:true});
   await p.screenshot({path:"section-sync-results/failure-a.png"}).catch(()=>{});
   await q.screenshot({path:"section-sync-results/failure-b.png"}).catch(()=>{});

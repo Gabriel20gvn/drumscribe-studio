@@ -81,6 +81,14 @@ class LibraryTests(unittest.TestCase):
         with self.store.connect() as db:
             self.assertEqual(db.execute("SELECT revision FROM sections").fetchone()[0],1)
         self.assertEqual(xml.read_bytes(),b"<score-partwise>new revision</score-partwise>")
+    def test_preview_font_allowlist(self):
+        root=Path(__file__).resolve().parents[1]
+        with TestClient(create_app(self.store,*AUTH,ORIGIN,preview_root=root)) as preview:
+            font="/vendor/alphatab/font/Bravura.woff2"
+            self.assertEqual(preview.get(font).status_code,401)
+            self.assertEqual(preview.get(font,auth=AUTH).status_code,200)
+            self.assertEqual(preview.get("/vendor/alphatab/font/unknown.woff2",auth=AUTH).status_code,404)
+            self.assertEqual(preview.get("/.git/config",auth=AUTH).status_code,404)
     def test_path_and_symlink_protection(self):
         with self.assertRaises(StoreError):
             self.store.item("../song-a")

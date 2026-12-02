@@ -4,7 +4,6 @@ import json
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, FileResponse
 from pathlib import Path
-import re
 import hashlib
 from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPBasic
@@ -73,11 +72,12 @@ def create_app(store: SectionStore, user: str, password: str, origin: str, previ
                 "experiments/structure/staff-sections.js":"experiments/structure/staff-sections.js",
                 "score-format.js":"score-format.js","drum-grid.js":"drum-grid.js",
                 "vendor/alphatab/alphaTab.min.js":"vendor/alphatab/alphaTab.min.js"}
+        for font in ("Bravura.woff2","Bravura.woff","Bravura.otf","Bravura.eot","Bravura.svg"):
+            name="vendor/alphatab/font/"+font
+            assets[name]=name
         @app.get("/{asset:path}",dependencies=[Depends(authorize)])
         def preview_asset(asset:str):
             name=assets.get(asset)
-            if name is None and re.fullmatch(r"vendor/alphatab/font/[A-Za-z0-9_.-]+\\.(?:woff2?|ttf|otf|eot|svg)",asset):
-                name=asset
             if name is None:
                 raise StoreError(404,"Recurso não disponível")
             path=(root/name).resolve()

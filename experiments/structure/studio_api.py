@@ -1,0 +1,152 @@
+"""Single-user loopback research application; separate experimental library."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+import wave
+import zipfile
+from fastapi import BackgroundTasks, Depends, Request
+from fastapi.responses import FileResponse
+from .library_store import SectionStore,StoreError,require,MAX_XML,MAX_RECORD
+
+REPO=Path(__file__).resolve().parents[2]
+MAX_UPLOAD=16*1024*1024
+MAX_ITEMS=20
+MAX_LIBRARY=1024*1024*1024
+MAX_OUTPUT=128*1024*1024
+AUDIO_NAMES={"drums.mp3","no_drums.mp3","vocals.mp3","bass.mp3","other.mp3"}
+
+def check_wav(data):
+    try:
+        with wave.open(io.BytesIO(data),"rb") as w:
+            rate,n,channels=w.getframerate(),w.getnframes(),w.getnchannels()
+            require(w.getsampwidth()==2 and channels in (1,2) and 8000<=rate<=48000,
+                "Use WAV PCM 16 bits, mono ou estéreo, 8–48 kHz",415)
+            require(8<=n/rate<=60,"Duração permitida: 8 a 60 segundos",400)
+            require(len(w.readframes(n))==n*channels*2,"WAV incompleto",400)
+    except (wave.Error,EOFError,ZeroDivisionError) as exc:raise StoreError(415,"WAV inválido") from exc
+
+class Studio:
+    def __init__(self,root,worker_python):
+        root=Path(root).resolve()
+        require(not root.is_relative_to(REPO),"Use uma pasta privada fora do repositório")
+        root.mkdir(parents=True,exist_ok=True)
+        marker=root/".drumscribe-experimental"
+        if not marker.exists():
+            require(not any(root.iterdir()),"Escolha uma pasta experimental vazia, nunca a biblioteca oficial")
+            marker.write_text("DrumScribe experimental research v1")
+        require(marker.is_file() and not marker.is_symlink() and marker.read_text()=="DrumScribe experimental research v1","Pasta experimental inválida")
+        self.root=root;self.library=root/"library";self.library.mkdir(exist_ok=True)
+        self.jobs=root/"jobs";self.jobs.mkdir(exist_ok=True)
+        require(not self.library.is_symlink() and not self.jobs.is_symlink(),"Pastas experimentais inválidas")
+        self.store=SectionStore(self.library,root/"metadata"/"sections.sqlite")
+        self.worker_python=str(Path(worker_python).resolve(strict=True))
+        self.lock=threading.Lock();self.state={"status":"idle"}
+    def start(self,data,title):
+        check_wav(data)
+        with self.lock:
+            require(self.state["status"]!="running","Já existe um processamento",429)
+            require(len(list(self.library.iterdir()))<MAX_ITEMS,"Biblioteca experimental limitada a 20 músicas",507)
+            used=sum(p.stat().st_size for p in self.library.rglob("*") if p.is_file())
+            require(used+MAX_OUTPUT<=MAX_LIBRARY,"Espaço experimental insuficiente",507)
+            require(shutil.disk_usage(self.root).free>512*1024*1024,"Espaço livre insuficiente",507)
+            item=uuid.uuid4().hex
+            folder=self.jobs/item;folder.mkdir()
+            try:(folder/"upload.wav").write_bytes(data)
+            except Exception:
+                shutil.rmtree(folder,ignore_errors=True);raise
+            self.state={"status":"running","id":item,"phase":"Preparando áudio"}
+            return item
+    def status(self):
+        with self.lock:
+            state=dict(self.state)
+            if state["status"]=="running":
+                p=self.jobs/state["id"]/"phase.txt"
+                try:state["phase"]=p.read_text()[:120]
+                except OSError:pass
+            return state
+    def run(self,item,title):
+        job=self.jobs/item
+        state={"status":"failed","id":item,"detail":"Não foi possível gerar a partitura."}
+        published=False
+        try:
+            env={k:v for k,v in os.environ.items() if k in {"PATH","HOME","USERPROFILE","SYSTEMROOT","TMPDIR","TEMP","TMP","VIRTUAL_ENV","LD_LIBRARY_PATH","XDG_CACHE_HOME","HF_HOME","TORCH_HOME","LANG","LC_ALL"}}
+            env.update(PYTHONPATH=str(REPO),CUDA_VISIBLE_DEVICES="",OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",
+                       DRUMSCRIBE_STRUCTURE_PYTHON=self.worker_python,HF_HUB_DISABLE_TELEMETRY="1")
+            with subprocess.Popen([sys.executable,"-m","experiments.structure.studio_worker",str(job)],
+                    cwd=REPO,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:
+                try:code=proc.wait(timeout=600)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid,signal.SIGKILL);proc.wait();raise RuntimeError("Worker timeout")
+                if code:raise RuntimeError("Worker failed")
+            data=json.loads((job/"result.json").read_text());r=data["result"]
+            require(r["musicxml"]=="partitura_bateria.musicxml" and r["midi"]=="partitura_bateria.mid","Unexpected output")
+            require(r["zip"]=="audio_kit_bateria.zip" and set(r["audio_mp3"].values())==AUDIO_NAMES,"Unexpected audio outputs")
+            names=[r["musicxml"],r["midi"],r["zip"],*sorted(AUDIO_NAMES)]
+            require(all((job/n).is_file() and not (job/n).is_symlink() for n in names),"Missing output")
+            require(sum((job/n).stat().st_size for n in names)<=MAX_OUTPUT,"Output limit")
+            require((job/r["musicxml"]).stat().st_size<=MAX_XML,"Score too large")
+            with zipfile.ZipFile(job/r["zip"]) as z:require(z.testzip() is None,"ZIP invalid")
+            require((job/r["midi"]).read_bytes()[:4]==b"MThd","Invalid MIDI")
+            staged=job/"publish";staged.mkdir()
+            for name in names:shutil.copyfile(job/name,staged/name)
+            meta={"id":item,"title":title,"musicxml":r["musicxml"],"midi":r["midi"],"zip":r["zip"],
+                  "audio_mp3":r["audio_mp3"],"bpm":r["bpm"],"measures":r["measures"],
+                  "audio_offset_seconds":r["audio_offset_seconds"]}
+            (staged/"meta.json").write_text(json.dumps(meta,ensure_ascii=False))
+            record=None
+            if data["section_status"]=="passed":
+                try:
+                    raw=job/"drumscribe-sections.json"
+                    require(raw.stat().st_size<=MAX_RECORD,"Invalid record")
+                    record=self.store.validate(json.loads(raw.read_text()),hashlib.sha256((staged/r["musicxml"]).read_bytes()).hexdigest(),
+                            {"bpm":meta["bpm"],"offset":meta["audio_offset_seconds"],"measures":meta["measures"]})
+                except Exception:record=None
+            staged.rename(self.library/item);published=True
+            saved=False
+            if record is not None:
+                try:self.store.save(item,record,0);saved=True
+                except Exception:pass
+            state={"status":"completed","id":item,"sections":"suggested" if saved else "manual",
+                   "measures":meta["measures"],"bpm":meta["bpm"]}
+        except Exception as exc:
+            print("Experimental worker failure:",type(exc).__name__,str(exc)[:160],flush=True)
+            if published:state={"status":"completed","id":item,"sections":"manual"}
+        finally:
+            shutil.rmtree(job,ignore_errors=True)
+            with self.lock:self.state=state
+    def register(self,app,authorize):
+        @app.get("/api/studio",dependencies=[Depends(authorize)])
+        def config():return {"experimental":True,"max_bytes":MAX_UPLOAD,"max_seconds":60}
+        @app.get("/api/studio/status",dependencies=[Depends(authorize)])
+        def status():return self.status()
+        @app.post("/api/studio/generate",dependencies=[Depends(authorize)],status_code=202)
+        async def generate(request:Request,background:BackgroundTasks,title:str="Música experimental"):
+            require(request.headers.get("content-type","").split(";")[0] in ("audio/wav","audio/x-wav","application/octet-stream"),"Envie WAV",415)
+            length=request.headers.get("content-length","")
+            require(length.isascii() and length.isdigit() and len(length)<=9,"Content-Length obrigatório",411)
+            require(int(length)<=MAX_UPLOAD,"Limite de 16 MiB",413)
+            body=bytearray()
+            async for chunk in request.stream():
+                require(len(body)+len(chunk)<=MAX_UPLOAD,"Limite de 16 MiB",413);body.extend(chunk)
+            require(len(body)==int(length),"Tamanho inválido")
+            title=title.strip()[:100] or "Música experimental"
+            item=self.start(bytes(body),title)
+            background.add_task(self.run,item,title)
+            return {"id":item,"status":"running"}
+        @app.get("/api/studio/media/{item}/{name}",dependencies=[Depends(authorize)])
+        def media(item:str,name:str):
+            self.store.score(item)
+            require(name in AUDIO_NAMES|{"partitura_bateria.mid","audio_kit_bateria.zip"},"Arquivo indisponível",404)
+            p=self.library/item/name
+            require(p.is_file() and not p.is_symlink(),"Arquivo indisponível",404)
+            return FileResponse(p,filename=name if not name.endswith(".mp3") else None,media_type="audio/mpeg" if name.endswith(".mp3") else "application/octet-stream")

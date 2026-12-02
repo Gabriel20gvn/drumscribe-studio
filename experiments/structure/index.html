@@ -10,6 +10,7 @@
 <body><main>
 <h1>🥁 DrumScribeStudio — seções musicais</h1>
 <p>Experimento. Arquivos escolhidos localmente permanecem no navegador. Na biblioteca privada, apenas as marcações são enviadas ao servidor ao salvar; as partituras são lidas sem alteração.</p>
+<section class="panel" id="studio-panel" hidden><strong>Gerar nova partitura · experimental</strong><p>Somente pesquisa local. WAV PCM16 de 8 a 60 segundos, até 16 MiB. Sugestões de seções podem estar incorretas. Biblioteca separada, sem publicação na nuvem.</p><label>Título<input id="studio-title" maxlength="100" value="Música experimental"></label><label>Áudio WAV<input id="studio-file" type="file" accept=".wav,audio/wav"></label><button id="studio-generate">Gerar partitura e seções</button><button id="studio-open" disabled>Abrir resultado</button><p id="studio-status" role="status"></p><div id="studio-media" hidden><label>Faixa<select id="studio-track"><option value="drums.mp3">Bateria</option><option value="no_drums.mp3">Sem bateria</option><option value="vocals.mp3">Voz</option><option value="bass.mp3">Baixo</option><option value="other.mp3">Outros</option></select></label><button id="studio-audio">Carregar faixa</button> <a id="studio-midi" style="color:#93c5fd">MIDI</a> · <a id="studio-zip" style="color:#93c5fd">Kit ZIP</a></div></section>
 <section class="panel">
 <label>Partitura MusicXML (opcional)<input id="xml" type="file" accept=".musicxml,.xml"></label>
 <label>Relatório de estrutura JSON (opcional)<input id="json" type="file" accept=".json"></label>
@@ -259,4 +260,4 @@ $("json").onchange=async()=>{try{
  }catch(e){fail(e)}};
 $("export").onclick=()=>{try{const url=URL.createObjectURL(new Blob([JSON.stringify(record(),null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="drumscribe-sections.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){fail(e)}};
 sample().catch(fail);
-</script></body></html>
+</script><script src="./studio.js"></script></body></html>

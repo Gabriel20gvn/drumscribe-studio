@@ -10,7 +10,7 @@ from fastapi.security import HTTPBasic
 from fastapi import Depends
 from .library_store import SectionStore, StoreError, MAX_RECORD
 
-def create_app(store: SectionStore, user: str, password: str, origin: str, preview_root=None):
+def create_app(store: SectionStore, user: str, password: str, origin: str, preview_root=None, studio=None):
     if not user or ":" in user or len(password)<24 or not origin.startswith(("https://","http://127.0.0.1:")):
         raise ValueError("Private origin and strong credentials required")
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
@@ -31,7 +31,7 @@ def create_app(store: SectionStore, user: str, password: str, origin: str, previ
             raise HTTPException(401,"Autenticação necessária",headers={"WWW-Authenticate":"Basic"})
         if request.headers.get("sec-fetch-site")=="cross-site" or (request.headers.get("origin") and request.headers["origin"]!=origin):
             raise StoreError(403,"Origem não autorizada")
-        if request.method=="PUT" and request.headers.get("origin")!=origin:
+        if request.method in ("PUT","POST") and request.headers.get("origin")!=origin:
             raise StoreError(403,"Origem obrigatória")
     @app.get("/api/sections/{item_id}",dependencies=[Depends(authorize)])
     def read(item_id:str):
@@ -63,6 +63,9 @@ def create_app(store: SectionStore, user: str, password: str, origin: str, previ
         return Response(data,media_type="application/vnd.recordare.musicxml+xml",
                         headers={"X-Score-Fingerprint":hashlib.sha256(data).hexdigest()})
 
+    if studio is not None:
+        studio.register(app,authorize)
+
     # Opt-in, same-origin preview. Never serve the repository root, database or library directory.
     if preview_root is not None:
         root=Path(preview_root).resolve(strict=True)
@@ -70,6 +73,7 @@ def create_app(store: SectionStore, user: str, password: str, origin: str, previ
                 "experiments/structure/index.html":"experiments/structure/index.html",
                 "experiments/structure/sections.js":"experiments/structure/sections.js",
                 "experiments/structure/staff-sections.js":"experiments/structure/staff-sections.js",
+                "experiments/structure/studio.js":"experiments/structure/studio.js",
                 "score-format.js":"score-format.js","drum-grid.js":"drum-grid.js",
                 "vendor/alphatab/alphaTab.min.js":"vendor/alphatab/alphaTab.min.js"}
         for font in ("Bravura.woff2","Bravura.woff","Bravura.otf","Bravura.eot","Bravura.svg"):

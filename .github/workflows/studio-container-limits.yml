@@ -18,6 +18,7 @@ on:
       - 'Dockerfile.studio-research'
       - 'Dockerfile.studio-research.dockerignore'
       - 'tests/studio_cgroup.py'
+      - 'experiments/structure/studio_worker.py'
       - 'tests/test_studio_failures.py'
 permissions:
   contents: read
@@ -80,7 +81,39 @@ jobs:
           docker exec drumscribe-studio-ci id
           test "$(docker exec drumscribe-studio-ci id -u)" = 10001
           docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py
+          docker exec drumscribe-studio-ci python -u -c '
+          import json,time
+          from pathlib import Path
+          root=Path("/sys/fs/cgroup")
+          while True:
+              stats=dict(line.split() for line in (root/"memory.stat").read_text().splitlines())
+              phases=list(Path("/data/studio").rglob("phase.txt"))
+              phase=""
+              for p in phases:
+                  try: phase=p.read_text()
+                  except OSError: pass
+              print(json.dumps(dict(t=time.monotonic(),phase=phase,current=int((root/"memory.current").read_text()),peak=int((root/"memory.peak").read_text()),anon=int(stats.get("anon",0)),file=int(stats.get("file",0)))))
+              time.sleep(1)
+          ' > studio-results/memory-timeline.jsonl 2>&1 &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           timeout 1320 node tests/studio_browser.cjs
+          kill "$sampler" 2>/dev/null || true
+          wait "$sampler" 2>/dev/null || true
+          trap - EXIT
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          phases={}
+          for line in Path("studio-results/memory-timeline.jsonl").read_text().splitlines():
+              try: row=json.loads(line)
+              except ValueError: continue
+              phase=row["phase"] or "startup"
+              if phase not in phases or row["current"]>phases[phase]["current"]:
+                  phases[phase]=row
+          print("STUDIO_MEMORY_PHASES",json.dumps(phases,ensure_ascii=False))
+          assert phases, "Memory sampler produced no data"
+          PY
           docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-generation.json
           docker exec drumscribe-studio-ci python -m pip freeze > studio-results/pipeline-dependencies.txt
           docker exec drumscribe-studio-ci /opt/structure-venv/bin/python -m pip freeze > studio-results/structure-dependencies.txt

@@ -1,0 +1,11 @@
+name: DrumScribe research container 5 GiB validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  experimental-only:
+    if: github.ref == 'refs/heads/test/actions-cpu-smoke'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'Select the experimental branch to use its full validation workflow.'

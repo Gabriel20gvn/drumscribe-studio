@@ -94,6 +94,9 @@ class Studio:
                        DRUMSCRIBE_STRUCTURE_PYTHON=self.worker_python,HF_HUB_DISABLE_TELEMETRY="1")
             if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY")=="1":
                 env["DRUMSCRIBE_RESEARCH_ONLY"]="1"
+            # Forward only the explicit experimental lazy-model switch, never arbitrary environment variables.
+            if os.environ.get("DRUMSCRIBE_LAZY_MODELS")=="1":
+                env["DRUMSCRIBE_LAZY_MODELS"]="1"
             module="experiments.structure.studio_coordinator" if self.mode=="split" else "experiments.structure.studio_worker"
             with MemorySample(os.getpid()) as memory, subprocess.Popen([sys.executable,"-m",module,str(job)],
                     cwd=REPO,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DrumScribeStudio — Seções experimentais</title>
+<style>
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#101827;color:#f1f5f9;margin:0;padding:20px}main{max-width:980px;margin:auto}h1{font-size:1.6rem}p{color:#b8c5d6;line-height:1.5}.panel{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px;margin:14px 0}label{display:block;margin:8px 0}button,input,select{font:inherit;padding:9px;border:1px solid #64748b;border-radius:7px;background:#0f172a;color:#fff;max-width:100%}button{cursor:pointer;background:#2563eb;border-color:#2563eb}button:focus-visible{outline:3px solid #fde047}#editor{display:flex;gap:10px;flex-wrap:wrap;align-items:end}#editor input{width:85px}#legend{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}#legend button{font-size:.85rem;background:#1e293b;border-left:6px solid var(--section-color)}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}.drum-grid-card{background:#fff;color:#172033;border:2px solid #cbd5e1;border-radius:8px;overflow:hidden;scroll-margin-top:15px}.drum-grid-heading{padding:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.drum-grid-heading span{font-size:.8rem}.section-colored{border-color:var(--section-color);border-left-width:7px}.section-colored .drum-grid-heading{background:color-mix(in srgb,var(--section-color) 13%,white)}.structure-label{font-weight:700;color:var(--section-color);margin-left:auto}.drum-grid-svg{width:100%;display:block}.grid-beat{fill:#f8fafc}.grid-beat-alt{fill:#edf2f7}.grid-beat-line,.grid-lane-line{stroke:#cbd5e1;stroke-width:.7}.grid-label rect{fill:#e2e8f0}.grid-label text,.grid-count,.grid-hit{font-family:system-ui;fill:#172033;text-anchor:middle;dominant-baseline:middle;font-size:12px}.grid-hit{font-weight:bold}.grid-playhead{display:none}.grid-main-count{font-weight:bold}.grid-ghost{font-size:10px}.status{min-height:1.5em}input[type=checkbox]{width:auto}input[type=file]{width:100%}
+</style></head>
+<body><main>
+<h1>🥁 DrumScribeStudio — seções musicais</h1>
+<p>Experimento local. A grade usa o renderizador original. Os arquivos escolhidos são lidos somente no navegador; nada é enviado ao servidor. As notas e o tempo não são alterados.</p>
+<section class="panel">
+<label>Partitura MusicXML (opcional)<input id="xml" type="file" accept=".musicxml,.xml"></label>
+<label>Relatório de estrutura JSON (opcional)<input id="json" type="file" accept=".json"></label>
+<button id="sample">Restaurar demonstração de 32 compassos</button>
+<label><input id="enabled" type="checkbox" checked> Exibir cores e nomes</label>
+<p id="status" role="status" class="status"></p>
+</section>
+<section class="panel"><strong>Corrigir classificação</strong>
+<div id="editor"><label>De<input id="from" type="number" min="1" value="9"></label><label>Até<input id="to" type="number" min="1" value="16"></label><label>Seção<select id="type"></select></label><button id="apply">Aplicar</button><button id="export">Exportar marcações</button></div>
+<p>As sugestões são editáveis. A exportação JSON é separada da partitura; ainda não há integração com a biblioteca.</p>
+<div id="legend" aria-label="Navegar por seção"></div></section>
+<div id="grid"></div>
+</main>
+<script src="../../drum-grid.js"></script><script src="./sections.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const {TYPES,mapSegments,editRange,annotateGrid}=DrumSections;
+let score=[], marks=[], rendered, timing={bpm:120,offset:.24,measures:32};
+const original=[{start:0,end:15.99,label:"intro"},{start:15.99,end:31.98,label:"intro"},{start:31.98,end:47.99,label:"intro"},{start:47.99,end:63.99,label:"outro"},{start:63.99,end:64,label:"start"}];
+for(const [key,[name]] of Object.entries(TYPES)){const el=document.createElement("option");el.value=key;el.textContent=name;$("type").append(el)}
+$("type").value="verse";
+function refresh(){
+ annotateGrid(rendered,marks,$("enabled").checked);
+ $("legend").replaceChildren();
+ for(const [key,[name,color]] of Object.entries(TYPES)){
+   const i=marks.findIndex(m=>m.label===key);
+   if(i<0)continue;
+   const b=document.createElement("button");b.textContent=name;b.style.setProperty("--section-color",color);
+   b.onclick=()=>rendered.cards[i].card.scrollIntoView({block:"start",behavior:"smooth"});
+   $("legend").append(b);
+ }
+ $("from").max=$("to").max=marks.length;
+}
+function show(bars,meta,segments){const next=mapSegments(segments,meta);score=bars;timing=meta;marks=next;rendered=renderDrumGrid($("grid"),score);refresh()}
+function sample(){
+ const bars=Array.from({length:32},(_,i)=>({number:String(i+1),lyric:"",slots:Array.from({length:16},(_,s)=>{const m=new Map();if(s%2===0)m.set("Ch","x");if(s===0||s===8)m.set("Bu","o");if(s===4||s===12)m.set("Cx","o");return m})}));
+ show(bars,{bpm:120,offset:.24,measures:32},original);
+ $("status").textContent="Demonstração: 24 compassos classificados como introdução e 8 como finalização (resultado real do teste sintético).";
+}
+function fail(e){$("status").textContent=e.message||"Arquivo inválido"}
+$("sample").onclick=sample;
+$("enabled").onchange=refresh;
+$("apply").onclick=()=>{try{marks=editRange(marks,Number($("from").value),Number($("to").value),$("type").value);refresh();$("status").textContent="Marcações atualizadas; notas preservadas."}catch(e){fail(e)}};
+$("xml").onchange=async()=>{try{
+ const file=$("xml").files[0];if(!file)return;if(file.size>10*1024*1024)throw Error("MusicXML muito grande");
+ const data=await file.arrayBuffer(),bars=parseDrumGrid(data);
+ if(!bars)throw Error("Partitura incompatível: use MusicXML de bateria em 4/4");
+ const xml=new DOMParser().parseFromString(new TextDecoder().decode(data),"application/xml");
+ const bpm=Number(xml.querySelector("per-minute")?.textContent);
+ const offset=Number([...xml.querySelectorAll("miscellaneous-field")].find(n=>n.getAttribute("name")==="drumscribe-audio-offset-seconds")?.textContent||0);
+ show(bars,{bpm,offset,measures:bars.length},[]);
+ $("status").textContent="Partitura carregada. Importe um relatório da mesma música ou edite manualmente.";
+ }catch(e){fail(e)}};
+$("json").onchange=async()=>{try{
+ const file=$("json").files[0];if(!file)return;if(file.size>1024*1024)throw Error("JSON muito grande");
+ const data=JSON.parse(await file.text());
+ if(Array.isArray(data.segments))marks=mapSegments(data.segments,timing);
+ else if(Array.isArray(data.bars)&&data.bars.length===score.length&&data.timing?.bpm===timing.bpm&&data.timing?.offset===timing.offset){
+ marks=data.bars.map((m,i)=>{if(m.measure!==i+1||!Object.hasOwn(TYPES,m.label)||!["suggestion","manual","unclassified"].includes(m.source))throw Error("Marcações inválidas");return {measure:i+1,label:m.label,source:m.source,segmentId:null}});
+ }else throw Error("Relatório incompatível");
+ refresh();$("status").textContent="Marcações importadas. Confirme que pertencem à mesma música.";
+ }catch(e){fail(e)}};
+$("export").onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,timing,bars:marks},null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="drumscribe-sections.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+sample();
+</script></body></html>

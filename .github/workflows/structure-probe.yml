@@ -1,0 +1,41 @@
+name: DrumScribe music structure research
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/structure-probe.yml'
+      - 'experiments/structure/probe.py'
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.13'
+      - name: Install CPU PyTorch and isolated structure model
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-deps torch==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          printf 'torch==2.8.0+cpu\nnumpy==1.26.4\nlibrosa==0.11.0\n' > /tmp/structure-constraints.txt
+          python -m pip install -c /tmp/structure-constraints.txt 'all-in-one-infer @ git+https://github.com/openmirlab/all-in-one-infer.git@c83bc00800fe5e6edf568ace427fd35587d7d567'
+          python -m pip check
+      - name: Analyze synthetic pre-separated stems on CPU
+        run: python experiments/structure/probe.py
+      - name: Save research report only
+        uses: actions/upload-artifact@v4
+        with:
+          name: structure-research-report
+          path: structure-test-results/report.json
+          retention-days: 3
+          if-no-files-found: error

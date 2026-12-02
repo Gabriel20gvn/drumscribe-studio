@@ -1,6 +1,16 @@
 name: DrumScribe research container 5 GiB validation
 on:
   workflow_dispatch:
+    inputs:
+      memory_gib:
+        description: 'Memory limit (GiB)'
+        type: choice
+        options: ['5', '4']
+        default: '5'
+      lazy_models:
+        description: 'Load models sequentially'
+        type: boolean
+        default: true
   push:
     branches: [test/actions-cpu-smoke]
     paths:
@@ -16,6 +26,9 @@ jobs:
     if: github.ref == 'refs/heads/test/actions-cpu-smoke'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '5' }}
+      DRUMSCRIBE_LAZY_MODELS: ${{ github.event_name == 'workflow_dispatch' && inputs.lazy_models && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,9 +66,9 @@ jobs:
           docker volume create drumscribe-ci-data
           docker volume create drumscribe-ci-cache
           start() {
-            docker run -d --name drumscribe-studio-ci --init --memory=5g --memory-swap=5g --cpus=2 --pids-limit=1024 --cap-drop ALL --security-opt no-new-privileges \
+            docker run -d --name drumscribe-studio-ci --init --memory="${STUDIO_MEMORY_GIB}g" --memory-swap="${STUDIO_MEMORY_GIB}g" --cpus=2 --pids-limit=1024 --cap-drop ALL --security-opt no-new-privileges \
               -p 127.0.0.1:8765:8765 -v drumscribe-ci-data:/data -v drumscribe-ci-cache:/home/drumscribe/.cache \
-              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE drumscribe-studio-ci
+              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE -e DRUMSCRIBE_LAZY_MODELS drumscribe-studio-ci
             for i in $(seq 1 60); do
               if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then return 0; fi
               sleep 1
@@ -65,9 +78,9 @@ jobs:
           start
           docker exec drumscribe-studio-ci id
           test "$(docker exec drumscribe-studio-ci id -u)" = 10001
-          docker exec -i -e STUDIO_MEMORY_GIB=5 drumscribe-studio-ci python - < tests/studio_cgroup.py
+          docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py
           timeout 1320 node tests/studio_browser.cjs
-          docker exec -i -e STUDIO_MEMORY_GIB=5 drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-generation.json
+          docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-generation.json
           docker exec drumscribe-studio-ci python -m pip freeze > studio-results/pipeline-dependencies.txt
           docker exec drumscribe-studio-ci /opt/structure-venv/bin/python -m pip freeze > studio-results/structure-dependencies.txt
           docker logs drumscribe-studio-ci > studio-results/server-first.log 2>&1
@@ -75,7 +88,7 @@ jobs:
           docker rm -f drumscribe-studio-ci
           start
           timeout 180 node tests/studio_restart.cjs
-          docker exec -i -e STUDIO_MEMORY_GIB=5 drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-recreated.json
+          docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-recreated.json
           python - <<'PY'
           import json
           from pathlib import Path
@@ -95,7 +108,7 @@ jobs:
           # Diagnostic failures must not hide the original test result.
           if docker inspect drumscribe-studio-ci >/dev/null 2>&1; then
             docker inspect --format '{{json .State}}' drumscribe-studio-ci > studio-results/container-final-state.json
-            docker exec -i -e STUDIO_MEMORY_GIB=5 drumscribe-studio-ci python - < tests/studio_cgroup.py > studio-results/cgroup-final.txt 2>&1 || true
+            docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py > studio-results/cgroup-final.txt 2>&1 || true
             docker exec drumscribe-studio-ci sh -c 'for f in memory.max memory.swap.max memory.current memory.peak memory.events cpu.max; do echo "=== $f"; cat "/sys/fs/cgroup/$f"; done' > studio-results/cgroup-final-raw.txt 2>&1 || true
             cat studio-results/container-final-state.json
             cat studio-results/cgroup-final-raw.txt
@@ -106,7 +119,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: drumscribe-studio-5gib
+          name: drumscribe-studio-${{ env.STUDIO_MEMORY_GIB }}gib
           path: studio-results/
           retention-days: 3
           if-no-files-found: warn

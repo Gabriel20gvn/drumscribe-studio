@@ -1,0 +1,78 @@
+name: DrumScribe private Gradio upload test
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/gradio-upload.yml'
+      - 'experiments/zerogpu/private_upload.py'
+      - 'tests/gradio_upload_smoke.py'
+permissions:
+  contents: read
+concurrency:
+  group: gradio-upload-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DRUMSCRIBE_GRADIO_TEST_CPU: '1'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      CUDA_VISIBLE_DEVICES: ''
+      PYTHONUNBUFFERED: '1'
+      GRADIO_ANALYTICS_ENABLED: 'False'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.13'
+      - name: Install audio tools
+        timeout-minutes: 8
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            # Avoid slow regional mirror and optional desktop/speech packages.
+            for file in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+              if [ -f "$file" ]; then
+                sudo sed -i 's|http://us-west-2.ec2.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' "$file"
+              fi
+            done
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg libsndfile1
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+      - name: Install exact CPU test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-deps torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r experiments/zerogpu/requirements.txt
+          python -m pip check
+      - name: Start authenticated local upload and verify the client
+        run: |
+          export DRUMSCRIBE_UPLOAD_USER=test
+          export DRUMSCRIBE_UPLOAD_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$DRUMSCRIBE_UPLOAD_PASSWORD"
+          python experiments/zerogpu/private_upload.py > /tmp/drumscribe-gradio.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 100); do
+            if curl -fsS http://127.0.0.1:7860/ -o /dev/null; then ready=1; break; fi
+            if ! kill -0 "$server" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          timeout 600 python tests/gradio_upload_smoke.py
+      - name: Save test report
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-private-upload-test
+          path: upload-test-results/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Show server log
+        if: always()
+        run: cat /tmp/drumscribe-gradio.log || true

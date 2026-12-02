@@ -1,7 +1,7 @@
 /* AlphaTab overlay only. Coordinates are taken from the same bounds used by the original cursor. */
 (function(root){
 "use strict";
-function paint(container,api,marks,enabled){
+function paint(container,api,marks,enabled,palette=root.DrumSections.defaults()){
   container.querySelectorAll(".section-overlay").forEach(n=>n.remove());
   if(!enabled||!api?.boundsLookup||api.score?.masterBars?.length!==marks.length)return 0;
   const surface=container.querySelector(".at-surface");
@@ -15,7 +15,8 @@ function paint(container,api,marks,enabled){
     const bound=api.boundsLookup.findMasterBarByIndex(i);
     const b=bound?.lineAlignedBounds||bound?.visualBounds;
     if(!b||![b.x,b.y,b.w,b.h].every(Number.isFinite)||b.w<=0||b.h<=0)return;
-    const [name,color]=root.DrumSections.TYPES[bar.label]||root.DrumSections.TYPES.unknown;
+    const key=Object.hasOwn(root.DrumSections.TYPES,bar.label)?bar.label:'unknown';
+    const [name]=root.DrumSections.TYPES[key],color=palette[key];
     const el=document.createElement("div");
     el.className="staff-section";
     el.dataset.measure=String(i+1);

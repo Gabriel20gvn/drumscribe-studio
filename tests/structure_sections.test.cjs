@@ -35,3 +35,16 @@ test("reject invalid and overlapping timings",()=>{
  assert.throws(()=>mapSegments([{start:0,end:NaN}],timing));
  assert.throws(()=>mapSegments(segments,{...timing,measures:10001}));
 });
+
+test("record validation binds palette and bars to exact score fingerprint",()=>{
+ const {defaults,validateRecord}=require("../experiments/structure/sections.js");
+ const fingerprint="a".repeat(64);
+ const bars=mapSegments(segments,timing);
+ const record={version:2,fingerprint,timing,bars,palette:{...defaults(),intro:"#123abc"},enabled:true};
+ const r=validateRecord(record,fingerprint,timing);
+ assert.deepEqual(r,record);
+ assert.throws(()=>validateRecord(record,"b".repeat(64),timing));
+ assert.throws(()=>validateRecord({...record,timing:{...timing,bpm:121}},fingerprint,timing));
+ assert.throws(()=>validateRecord({...record,palette:{...defaults(),intro:"red"}},fingerprint,timing));
+ assert.throws(()=>validateRecord({...record,bars:bars.map((b,i)=>i===0?{...b,label:"constructor"}:b)},fingerprint,timing));
+});

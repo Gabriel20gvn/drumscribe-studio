@@ -47,7 +47,31 @@
     return bars.map((bar,i)=>i+1>=from && i+1<=to?
       {...bar,label:type,source:"manual",segmentId:null}: {...bar});
   }
-  function annotateGrid(render, bars, enabled=true) {
+  const defaults=()=>Object.fromEntries(Object.entries(TYPES).map(([key,[,color]])=>[key,color]));
+  function validatePalette(input) {
+    if (!input || typeof input!=="object" || Array.isArray(input)) throw Error("Paleta inválida");
+    const result=defaults();
+    for(const key of Object.keys(result)){
+      if(!Object.hasOwn(input,key)||typeof input[key]!=="string"||!/^#[0-9a-f]{6}$/i.test(input[key])) throw Error("Cor inválida");
+      result[key]=input[key].toLowerCase();
+    }
+    return result;
+  }
+  function validateRecord(data, fingerprint, timing) {
+    if (!data||data.version!==2||!/^([a-f0-9]{64})$/.test(fingerprint)||data.fingerprint!==fingerprint)
+      throw Error("Marcações pertencem a outra partitura ou formato incompatível");
+    if (!data.timing||data.timing.bpm!==timing.bpm||data.timing.offset!==timing.offset||
+      data.timing.measures!==timing.measures||!Array.isArray(data.bars)||data.bars.length!==timing.measures)
+      throw Error("Tempos ou compassos incompatíveis");
+    if(typeof data.enabled!=="boolean")throw Error("Preferência de cores inválida");
+    const bars=data.bars.map((b,i)=>{
+      if(!b||b.measure!==i+1||!Object.hasOwn(TYPES,b.label)||!["suggestion","manual","unclassified"].includes(b.source)||
+        !(b.segmentId===null||(Number.isSafeInteger(b.segmentId)&&b.segmentId>0)))throw Error("Marcação inválida");
+      return {measure:i+1,label:b.label,source:b.source,segmentId:b.segmentId};
+    });
+    return {version:2,fingerprint,timing:{...timing},bars,palette:validatePalette(data.palette),enabled:data.enabled};
+  }
+  function annotateGrid(render, bars, enabled=true, palette=defaults()) {
     if (!render || !Array.isArray(render.cards) || render.cards.length !== bars.length)
       throw new Error("Quantidade de compassos incompatível");
     render.cards.forEach(({card},i)=>{
@@ -55,7 +79,7 @@
       card.style.removeProperty("--section-color");
       card.classList.toggle("section-colored",!!enabled);
       if (!enabled) return;
-      const bar=bars[i], [name,color]=TYPES[label(bar.label)];
+      const bar=bars[i], key=label(bar.label), [name]=TYPES[key], color=palette[key];
       card.style.setProperty("--section-color",color);
       const tag=document.createElement("span");
       tag.className="structure-label";
@@ -63,7 +87,7 @@
       card.querySelector(".drum-grid-heading")?.append(tag);
     });
   }
-  const api={TYPES,mapSegments,editRange,annotateGrid};
+  const api={TYPES,mapSegments,editRange,annotateGrid,defaults,validatePalette,validateRecord};
   if (typeof module!=="undefined" && module.exports) module.exports=api;
   else root.DrumSections=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

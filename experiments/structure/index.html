@@ -5,6 +5,7 @@
 <style>
 *{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#101827;color:#f1f5f9;margin:0;padding:20px}main{max-width:980px;margin:auto}h1{font-size:1.6rem}p{color:#b8c5d6;line-height:1.5}.panel{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px;margin:14px 0}label{display:block;margin:8px 0}button,input,select{font:inherit;padding:9px;border:1px solid #64748b;border-radius:7px;background:#0f172a;color:#fff;max-width:100%}button{cursor:pointer;background:#2563eb;border-color:#2563eb}button:focus-visible{outline:3px solid #fde047}#editor{display:flex;gap:10px;flex-wrap:wrap;align-items:end}#editor input{width:85px}#legend{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}#legend button{font-size:.85rem;background:#1e293b;border-left:6px solid var(--section-color)}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}.drum-grid-card{background:#fff;color:#172033;border:2px solid #cbd5e1;border-radius:8px;overflow:hidden;scroll-margin-top:15px}.drum-grid-heading{padding:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.drum-grid-heading span{font-size:.8rem}.section-colored{border-color:var(--section-color);border-left-width:7px}.section-colored .drum-grid-heading{background:color-mix(in srgb,var(--section-color) 13%,white)}.structure-label{font-weight:700;color:var(--section-color);margin-left:auto}.drum-grid-svg{width:100%;display:block}.grid-beat{fill:#f8fafc}.grid-beat-alt{fill:#edf2f7}.grid-beat-line,.grid-lane-line{stroke:#cbd5e1;stroke-width:.7}.grid-label rect{fill:#e2e8f0}.grid-label text,.grid-count,.grid-hit{font-family:system-ui;fill:#172033;text-anchor:middle;dominant-baseline:middle;font-size:12px}.grid-hit{font-weight:bold}.grid-playhead{display:none}.grid-main-count{font-weight:bold}.grid-ghost{font-size:10px}.status{min-height:1.5em}input[type=checkbox]{width:auto}input[type=file]{width:100%}
 #staff-shell{background:#fff;border-radius:8px;overflow:hidden;color:#172033;padding:10px}#staff{position:relative;min-height:120px;color:#172033}.preview-cursor{position:absolute;z-index:2;pointer-events:none;outline:2px solid #0891b2;background:#0891b212;box-sizing:border-box}#staff .at-surface{position:relative}#audio{width:100%}[hidden]{display:none!important}
+#palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}#palette label{display:flex;align-items:center;gap:8px}#palette input{padding:2px;width:36px;height:30px}#save-state{min-height:1.5em}
 </style></head>
 <body><main>
 <h1>🥁 DrumScribeStudio — seções musicais</h1>
@@ -18,7 +19,11 @@
 </section>
 <section class="panel"><strong>Corrigir classificação</strong>
 <div id="editor"><label>De<input id="from" type="number" min="1" value="9"></label><label>Até<input id="to" type="number" min="1" value="16"></label><label>Seção<select id="type"></select></label><button id="apply">Aplicar</button><button id="export">Exportar marcações</button></div>
-<p>As sugestões são editáveis. A exportação JSON é separada da partitura; ainda não há integração com a biblioteca.</p>
+<p>As sugestões são editáveis. Salve as marcações por partitura neste navegador ou exporte um JSON para backup. A biblioteca oficial e a sincronização na nuvem ainda não foram alteradas.</p>
+<div id="palette"></div>
+<button id="reset-colors">Restaurar cores padrão</button>
+<button id="save-sections" disabled>Salvar nesta partitura</button>
+<p id="save-state" role="status"></p>
 <div id="legend" aria-label="Navegar por seção"></div></section>
 <section class="panel">
 <label>Visualização <select id="view"><option value="staff">Partitura tradicional</option><option value="grid">Grade de bateria</option></select></label>
@@ -34,13 +39,50 @@
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const {TYPES,mapSegments,editRange,annotateGrid}=DrumSections;
+const {TYPES,mapSegments,editRange,annotateGrid,defaults,validateRecord}=DrumSections;
 let score=[], marks=[], rendered, timing={bpm:120,offset:.24,measures:32};
 let api=null, audioUrl=null, activeBar=-1, renderReady=false;
+let fingerprint=null,palette=defaults(),loadingId=0;
+const STORAGE_PREFIX="drumscribe.experimental.sections.v2:";
+const colorInputs={};
+for(const [key,[name]] of Object.entries(TYPES)){
+ const label=document.createElement("label"),input=document.createElement("input");
+ input.type="color";input.id="color-"+key;input.value=palette[key];
+ label.append(input,document.createTextNode(name));$("palette").append(label);colorInputs[key]=input;
+ input.oninput=()=>{palette={...palette,[key]:input.value};refresh();dirty()};
+}
+function syncColors(){for(const key of Object.keys(colorInputs))colorInputs[key].value=palette[key]}
+function dirty(){$("save-state").textContent="Alterações ainda não salvas."}
+function record(){return validateRecord({version:2,fingerprint,timing,bars:marks,palette,enabled:$("enabled").checked},fingerprint,timing)}
+function applyRecord(data){const r=validateRecord(data,fingerprint,timing);marks=r.bars;palette=r.palette;$("enabled").checked=r.enabled;syncColors();refresh()}
+function save(){
+ try{if(!fingerprint)throw Error("Identificação da partitura indisponível");
+ localStorage.setItem(STORAGE_PREFIX+fingerprint,JSON.stringify(record()));$("save-state").textContent="Marcações e cores salvas neste navegador.";
+ }catch(e){$("save-state").textContent="Não foi possível salvar: "+e.message}
+}
+$("save-sections").onclick=save;
+$("reset-colors").onclick=()=>{palette=defaults();syncColors();refresh();dirty()};
+async function openScore(data,bars,meta,segments){
+ const request=++loadingId;
+ $("save-sections").disabled=true;
+ fingerprint=null;
+ let id=null;
+ try{const bytes=await crypto.subtle.digest("SHA-256",data);id=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("")}catch(e){}
+ if(request!==loadingId)return false;
+ fingerprint=id;palette=defaults();$("enabled").checked=true;syncColors();
+ // Do not carry an audio file from the preceding score to a different one.
+ if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null;audio.removeAttribute("src");audio.load();$("audio-file").value=""}
+ renderReady=false;
+ show(bars,meta,segments);loadStaff(data);
+ $("save-sections").disabled=!id;
+ $("save-state").textContent=id?"Nenhuma marcação salva para esta partitura.":"Identificação indisponível: abra em HTTPS ou localhost.";
+ if(id){try{const stored=localStorage.getItem(STORAGE_PREFIX+id);if(stored){applyRecord(JSON.parse(stored));$("save-state").textContent="Marcações e cores restauradas desta partitura."}}catch(e){$("save-state").textContent="Não foi possível restaurar as marcações: "+e.message}}
+ return true;
+}
 const staff=$("staff"), audio=$("audio");
 function paintStaff(){
  if(!renderReady)return;
- const n=StaffSections.paint(staff,api,marks,$("enabled").checked);
+ const n=StaffSections.paint(staff,api,marks,$("enabled").checked,palette);
  $("staff-status").textContent=$("enabled").checked?n+" compassos coloridos":"Cores desativadas";
  if(activeBar>=0)StaffSections.positionCursor(staff,api,activeBar);
 }
@@ -85,33 +127,33 @@ audio.addEventListener("timeupdate",()=>{if(!marks.length)return;const i=Math.ma
 let resizeTimer;window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(redraw,180)});
 function demoXml(){
  const measures=Array.from({length:32},(_,i)=>'<measure number="'+(i+1)+'">'+(i===0?'<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>percussion</sign></clef></attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>120</per-minute></metronome></direction-type><sound tempo="120"/></direction>':'')+Array.from({length:4},(_,j)=>'<note><unpitched><display-step>'+(j%2?'C':'F')+'</display-step><display-octave>'+(j%2?'5':'4')+'</display-octave></unpitched><duration>4</duration><instrument id="P1-I'+(j%2?'39':'37')+'"/><voice>1</voice><type>quarter</type><stem>down</stem></note>').join("")+'</measure>').join("");
- return new TextEncoder().encode('<?xml version="1.0"?><score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Drums</part-name><score-instrument id="P1-I37"><instrument-name>Kick</instrument-name></score-instrument><score-instrument id="P1-I39"><instrument-name>Snare</instrument-name></score-instrument><midi-instrument id="P1-I37"><midi-channel>10</midi-channel><midi-unpitched>37</midi-unpitched></midi-instrument><midi-instrument id="P1-I39"><midi-channel>10</midi-channel><midi-unpitched>39</midi-unpitched></midi-instrument></score-part></part-list><part id="P1">'+measures+'</part></score-partwise>');
+ return new TextEncoder().encode('<?xml version="1.0"?><score-partwise version="3.1"><identification><miscellaneous><miscellaneous-field name="drumscribe-audio-offset-seconds">0.24</miscellaneous-field></miscellaneous></identification><part-list><score-part id="P1"><part-name>Drums</part-name><score-instrument id="P1-I37"><instrument-name>Kick</instrument-name></score-instrument><score-instrument id="P1-I39"><instrument-name>Snare</instrument-name></score-instrument><midi-instrument id="P1-I37"><midi-channel>10</midi-channel><midi-unpitched>37</midi-unpitched></midi-instrument><midi-instrument id="P1-I39"><midi-channel>10</midi-channel><midi-unpitched>39</midi-unpitched></midi-instrument></score-part></part-list><part id="P1">'+measures+'</part></score-partwise>');
 }
 const original=[{start:0,end:15.99,label:"intro"},{start:15.99,end:31.98,label:"intro"},{start:31.98,end:47.99,label:"intro"},{start:47.99,end:63.99,label:"outro"},{start:63.99,end:64,label:"start"}];
 for(const [key,[name]] of Object.entries(TYPES)){const el=document.createElement("option");el.value=key;el.textContent=name;$("type").append(el)}
 $("type").value="verse";
 function refresh(){
- annotateGrid(rendered,marks,$("enabled").checked);paintStaff();
+ annotateGrid(rendered,marks,$("enabled").checked,palette);paintStaff();
  $("legend").replaceChildren();
  for(const [key,[name,color]] of Object.entries(TYPES)){
    const i=marks.findIndex(m=>m.label===key);
    if(i<0)continue;
-   const b=document.createElement("button");b.textContent=name;b.style.setProperty("--section-color",color);
+   const b=document.createElement("button");b.textContent=name;b.style.setProperty("--section-color",palette[key]);
    b.onclick=()=>goTo(i);
    $("legend").append(b);
  }
  $("from").max=$("to").max=marks.length;
 }
 function show(bars,meta,segments){const next=mapSegments(segments,meta);score=bars;timing=meta;marks=next;rendered=renderDrumGrid($("grid"),score);refresh()}
-function sample(){
+async function sample(){
  const data=demoXml(),bars=parseDrumGrid(data);
- show(bars,{bpm:120,offset:.24,measures:32},original);loadStaff(data);
+ if(!await openScore(data,bars,{bpm:120,offset:.24,measures:32},original))return;
  $("status").textContent="Demonstração: 24 compassos classificados como introdução e 8 como finalização (resultado real do teste sintético).";
 }
 function fail(e){$("status").textContent=e.message||"Arquivo inválido"}
 $("sample").onclick=sample;
-$("enabled").onchange=refresh;
-$("apply").onclick=()=>{try{marks=editRange(marks,Number($("from").value),Number($("to").value),$("type").value);refresh();$("status").textContent="Marcações atualizadas; notas preservadas."}catch(e){fail(e)}};
+$("enabled").onchange=()=>{refresh();dirty()};
+$("apply").onclick=()=>{try{marks=editRange(marks,Number($("from").value),Number($("to").value),$("type").value);refresh();dirty();$("status").textContent="Marcações atualizadas; notas preservadas."}catch(e){fail(e)}};
 $("xml").onchange=async()=>{try{
  const file=$("xml").files[0];if(!file)return;if(file.size>10*1024*1024)throw Error("MusicXML muito grande");
  const data=await file.arrayBuffer(),bars=parseDrumGrid(data);
@@ -119,18 +161,17 @@ $("xml").onchange=async()=>{try{
  const xml=new DOMParser().parseFromString(new TextDecoder().decode(data),"application/xml");
  const bpm=Number(xml.querySelector("per-minute")?.textContent);
  const offset=Number([...xml.querySelectorAll("miscellaneous-field")].find(n=>n.getAttribute("name")==="drumscribe-audio-offset-seconds")?.textContent||0);
- show(bars,{bpm,offset,measures:bars.length},[]);loadStaff(new Uint8Array(data));
+ if(!await openScore(new Uint8Array(data),bars,{bpm,offset,measures:bars.length},[]))return;
  $("status").textContent="Partitura carregada. Importe um relatório da mesma música ou edite manualmente.";
  }catch(e){fail(e)}};
 $("json").onchange=async()=>{try{
  const file=$("json").files[0];if(!file)return;if(file.size>1024*1024)throw Error("JSON muito grande");
  const data=JSON.parse(await file.text());
- if(Array.isArray(data.segments))marks=mapSegments(data.segments,timing);
- else if(Array.isArray(data.bars)&&data.bars.length===score.length&&data.timing?.bpm===timing.bpm&&data.timing?.offset===timing.offset){
- marks=data.bars.map((m,i)=>{if(m.measure!==i+1||!Object.hasOwn(TYPES,m.label)||!["suggestion","manual","unclassified"].includes(m.source))throw Error("Marcações inválidas");return {measure:i+1,label:m.label,source:m.source,segmentId:null}});
- }else throw Error("Relatório incompatível");
- refresh();$("status").textContent="Marcações importadas. Confirme que pertencem à mesma música.";
+ if(data.version===2){applyRecord(data)}
+ else if(Array.isArray(data.segments)){marks=mapSegments(data.segments,timing);refresh()}
+ else throw Error("Relatório incompatível. Use uma exportação versão 2 ou relatório de seções.");
+ dirty();$("status").textContent=data.version===2?"Marcações da mesma partitura importadas.":"Sugestões importadas. Confirme que pertencem à mesma música."
  }catch(e){fail(e)}};
-$("export").onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,timing,bars:marks},null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="drumscribe-sections.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-sample();
+$("export").onclick=()=>{try{const url=URL.createObjectURL(new Blob([JSON.stringify(record(),null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="drumscribe-sections.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){fail(e)}};
+sample().catch(fail);
 </script></body></html>

@@ -9,11 +9,21 @@ from gradio_client import Client
 
 def main():
     client = Client("http://127.0.0.1:7860")
+    try:
+        client.predict(api_name="/generate_gpu")
+    except Exception as exc:
+        assert "GPU indisponível neste teste local" in str(exc), str(exc)
+        print("GPU request rejected explicitly on CPU runner", flush=True)
+    else:
+        raise AssertionError("GPU mode falsely reported success without GPU")
     result = client.predict(api_name="/generate_synthetic")
     assert len(result) == 6, result
     report, score, midi, archive, drums, backing = result
     assert report["status"] == "passed"
     assert report["device"] == "cpu"
+    assert report["mode"] == "cpu"
+    assert report["total_seconds"] >= report["elapsed_seconds"]
+    report["gpu_unavailable_rejected"] = True
     assert report["library_written"] is False
     assert abs(report["bpm"]-120) < 2, report
     assert 11 <= report["measures"] <= 13, report

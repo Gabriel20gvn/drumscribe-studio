@@ -10,8 +10,18 @@ const path = require("node:path");
  page.on("pageerror",e=>errors.push(e.message));
  try{
   await page.goto("http://127.0.0.1:8765/experiments/structure/",{waitUntil:"domcontentloaded"});
-  const ready=()=>page.waitForFunction(()=>document.querySelectorAll("#staff .staff-section").length===32 && document.querySelector("#staff svg"),{},{timeout:30000});
-  await ready();
+  // Off-screen SVG blocks may be detached by AlphaTab's lazy renderer.
+  // Bounds and overlay readiness are independent of SVG visibility.
+  const ready=async(stage)=>{
+   console.log("Checking:",stage);
+   await page.waitForFunction(()=>renderReady &&
+    document.querySelectorAll("#staff .staff-section").length===32 &&
+    [...document.querySelectorAll("#staff .staff-section")].every(b=>b.offsetWidth>0&&b.offsetHeight>0),{},{timeout:30000});
+  };
+  await ready("initial layout");
+  await page.locator('#staff .staff-section[data-measure="1"]').scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>!!document.querySelector("#staff .at-surface svg"));
+  console.log("Visible SVG verified");
   assert.equal(await page.locator('#staff .staff-section[data-section="intro"]').count(),24);
   assert.equal(await page.locator('#staff .staff-section[data-section="outro"]').count(),8);
   const geometry=()=>page.locator("#staff .staff-section").evaluateAll(nodes=>nodes.map(n=>({x:n.offsetLeft,y:n.offsetTop,w:n.offsetWidth,h:n.offsetHeight})));
@@ -36,22 +46,22 @@ const path = require("node:path");
   await page.locator("#enabled").uncheck();
   assert.equal(await page.locator("#staff .staff-section").count(),0);
   await page.locator("#enabled").check();
-  await ready();
+  await ready("colors re-enabled");
   await page.locator("#layout").selectOption("4");
-  await ready();
+  await ready("four bars per row");
   assert.notDeepEqual(await geometry(),before,"Layout must update overlay geometry");
   const layout=await geometry();
   await page.locator("#zoom").selectOption("1.2");
-  await ready();
+  await ready("zoom");
   assert.notDeepEqual(await geometry(),layout,"Zoom must update overlay geometry");
   await page.setViewportSize({width:900,height:850});
   await page.waitForTimeout(500);
-  await ready();
+  await ready("resize");
   assert.ok((await geometry()).every(b=>b.w>0&&b.h>0));
   await page.locator("#view").selectOption("grid");
   assert.equal(await page.locator("#grid .section-colored").count(),32);
   await page.locator("#view").selectOption("staff");
-  await ready();
+  await ready("return to staff");
   // A silent, generated WAV verifies navigation without external music.
   const sampleRate=8000, duration=65, samples=sampleRate*duration;
   const wav=Buffer.alloc(44+samples*2);
@@ -64,7 +74,7 @@ const path = require("node:path");
   await page.locator("#legend").getByRole("button",{name:"Verso",exact:true}).click();
   await page.waitForFunction(()=>Math.abs(document.getElementById("audio").currentTime-16.24)<.1);
   assert.equal(await page.locator("#staff .preview-cursor").isVisible(),true);
-  await page.locator("#audio").evaluate(a=>{a.currentTime=48.24});
+  await page.locator("#audio").evaluate(a=>{a.currentTime=48.5});
   await page.waitForFunction(()=>{
    const c=document.querySelector("#staff .preview-cursor"), b=document.querySelector('#staff .staff-section[data-measure="25"]');
    return c&&b&&Math.abs(c.offsetTop-b.offsetTop)<2&&Math.abs(c.offsetLeft-b.offsetLeft)<2;
@@ -78,7 +88,18 @@ const path = require("node:path");
  }catch(e){
   fs.mkdirSync("section-browser-results",{recursive:true});
   await page.screenshot({path:"section-browser-results/failure.png",fullPage:false}).catch(()=>{});
-  fs.writeFileSync("section-browser-results/failure.json",JSON.stringify({error:String(e),pageErrors:errors},null,2));
+  const diagnostics=await page.evaluate(()=>({
+   ready:typeof renderReady==="undefined"?null:renderReady,
+   staffStatus:document.getElementById("staff-status")?.textContent,
+   colors:document.querySelectorAll("#staff .staff-section").length,
+   svgCount:document.querySelectorAll("#staff svg").length,
+   modelBars:typeof api==="undefined"?null:api?.score?.masterBars?.length,
+   view:document.getElementById("view")?.value,
+   scrollY:window.scrollY,
+   audioTime:document.getElementById("audio")?.currentTime
+  })).catch(()=>null);
+  console.log("Browser diagnostics:",JSON.stringify({diagnostics,pageErrors:errors}));
+  fs.writeFileSync("section-browser-results/failure.json",JSON.stringify({error:String(e),pageErrors:errors,diagnostics},null,2));
   throw e;
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

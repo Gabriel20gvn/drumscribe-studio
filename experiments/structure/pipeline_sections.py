@@ -68,7 +68,7 @@ def add_sections(result,job,worker_python,*,research_only=False,timeout=240):
         worker=Path(__file__).with_name("analyze_stems.py")
         env={**os.environ,"CUDA_VISIBLE_DEVICES":"","OMP_NUM_THREADS":"2","MKL_NUM_THREADS":"2"}
         subprocess.run([str(worker_python),str(worker),"--job",str(job),"--research-only"],
-                       env=env,check=True,timeout=timeout)
+                       cwd=job,env=env,check=True,timeout=timeout)
         if raw.stat().st_size>1024*1024:
             raise ValueError("Report too large")
         data=json.loads(raw.read_text(encoding="utf-8"))

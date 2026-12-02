@@ -181,6 +181,15 @@ jobs:
           scores=compare(expected,inside,.05)
           matched=sum(v["matched"] for v in scores.values())
           metrics["within_reference_span_diagnostic"]={"detected":len(inside),"matched":matched,"f1":2*matched/(len(inside)+len(expected)),"per_class":scores,"warning":"Diagnostic only: uses ground-truth boundaries, not a deployable filter or replacement for full-track metrics."}
+          # Diagnostic only: reference-derived tempo and phase must never tune production output.
+          metrics["reference_grid_diagnostic"]=[]
+          for candidate in (report["bpm"],metrics["reference_bpm_median"]/ratio):
+              for phase in (0.,-.05,.05,-.025,.025):
+                  transformed=[(piece,offset+phase+(t-offset)*report["bpm"]/candidate) for piece,t in actual]
+                  scores=compare(expected,transformed,.05)
+                  matched=sum(v["matched"] for v in scores.values())
+                  metrics["reference_grid_diagnostic"].append({"bpm":candidate,"phase_seconds":phase,"matched":matched,"f1":2*matched/(len(actual)+len(expected))})
+          metrics["reference_grid_warning"]="Reference-assisted timing diagnostic only; not an independent accuracy result or production change."
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
           print("FUSIONJAZZ_NOTE_METRICS",json.dumps(metrics))

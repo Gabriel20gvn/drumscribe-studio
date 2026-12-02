@@ -593,6 +593,9 @@ def transcribe_drums_and_lyrics(
     sec_per_measure = sec_per_beat * 4.0
 
     drum_events = _transcribe_drum_events_adtof(drums_wav, job_dir, preloaded_models[1] if preloaded_models is not None else None)
+    if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1":
+        with open(os.path.join(job_dir, "research_raw_drum_events.json"), "w", encoding="utf-8") as diagnostic:
+            json.dump({piece: [float(t) for t in times] for piece, times in drum_events.items()}, diagnostic)
     ghost_snare_times = _detect_ghost_snare_times(
         y, sr, drum_events["snare"], drum_events["crash"]
     )

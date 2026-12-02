@@ -1,5 +1,6 @@
 name: DrumScribe research container 5 GiB validation
 on:
+  workflow_dispatch:
   push:
     branches: [test/actions-cpu-smoke]
     paths:
@@ -12,6 +13,7 @@ permissions:
   contents: read
 jobs:
   container:
+    if: github.ref == 'refs/heads/test/actions-cpu-smoke'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

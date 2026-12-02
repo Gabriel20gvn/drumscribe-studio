@@ -17,10 +17,22 @@ const path = require("node:path");
   const geometry=()=>page.locator("#staff .staff-section").evaluateAll(nodes=>nodes.map(n=>({x:n.offsetLeft,y:n.offsetTop,w:n.offsetWidth,h:n.offsetHeight})));
   const before=await geometry();
   assert.ok(before.every(b=>b.w>0&&b.h>0));
-  const originalNotes=await page.locator("#staff .at-surface").innerHTML();
+  // AlphaTab lazily renders visible SVG blocks as the viewport scrolls.
+  // Compare actual musical data rather than transient surface HTML.
+  const snapshot=()=>page.evaluate(()=>({
+   tempo:api.score.tempo,
+   masterBars:api.score.masterBars.map(b=>({index:b.index,start:b.start,duration:b.calculateDuration()})),
+   tracks:api.score.tracks.map(t=>t.staves.map(s=>s.bars.map(b=>b.voices.map(v=>v.beats.map(beat=>({
+    duration:beat.duration,playbackStart:beat.playbackStart,playbackDuration:beat.playbackDuration,
+    notes:beat.notes.map(n=>({percussionArticulation:n.percussionArticulation,realValue:n.realValue,octave:n.octave,tone:n.tone,string:n.string,fret:n.fret}))
+   })))))) 
+  }));
+  const originalNotes=await snapshot();
+  assert.equal(originalNotes.masterBars.length,32);
+  assert.ok(originalNotes.tracks.flat(5).some(b=>b?.notes?.length>0),"Expected actual rendered musical notes");
   await page.locator("#apply").click();
   assert.equal(await page.locator('#staff .staff-section[data-section="verse"]').count(),8);
-  assert.equal(await page.locator("#staff .at-surface").innerHTML(),originalNotes,"Overlay must not change rendered notes");
+  assert.deepEqual(await snapshot(),originalNotes,"Overlay must not change musical notes or timing");
   await page.locator("#enabled").uncheck();
   assert.equal(await page.locator("#staff .staff-section").count(),0);
   await page.locator("#enabled").check();
@@ -57,10 +69,16 @@ const path = require("node:path");
    const c=document.querySelector("#staff .preview-cursor"), b=document.querySelector('#staff .staff-section[data-measure="25"]');
    return c&&b&&Math.abs(c.offsetTop-b.offsetTop)<2&&Math.abs(c.offsetLeft-b.offsetLeft)<2;
   });
+  assert.deepEqual(await snapshot(),originalNotes,"Layout changes must preserve musical data");
   assert.deepEqual(errors,[]);
   fs.mkdirSync("section-browser-results",{recursive:true});
   await page.screenshot({path:"section-browser-results/preview.png",fullPage:false});
   fs.writeFileSync("section-browser-results/report.json",JSON.stringify({status:"passed",measures:32,manual_edit:8,original_notes_unchanged:true,toggle:true,layout:true,zoom:true,resize:true,grid_switch:true,audio_seek:true,cursor:true,limitations:"Isolated preview, generated silence for seek; not the production player, real music, or Safari."},null,2));
   console.log("Browser checks passed: AlphaTab overlays, edit, toggle, layout, zoom, resize, grid, audio seek and cursor.");
+ }catch(e){
+  fs.mkdirSync("section-browser-results",{recursive:true});
+  await page.screenshot({path:"section-browser-results/failure.png",fullPage:false}).catch(()=>{});
+  fs.writeFileSync("section-browser-results/failure.json",JSON.stringify({error:String(e),pageErrors:errors},null,2));
+  throw e;
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

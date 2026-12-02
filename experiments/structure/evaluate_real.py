@@ -20,14 +20,14 @@ TRACKS={"001":207.16829931972788,"002":220.66913832199543,"003":193.325487528344
 MAX_MEMBER=60*1024*1024
 
 class RangeReader(io.RawIOBase):
-    """Fail closed if server does not honor range requests; never fetch entire archive."""
+    """Bounded block cache reduces HTTP requests; never download the entire archive."""
+    BLOCK=16*1024*1024
+    MAX_TRANSFER=256*1024*1024
     def __init__(self,url,session):
         self.url=url;self.session=session;self.pos=0
-        with session.get(url,headers={"Range":"bytes=0-0","Accept-Encoding":"identity"},stream=True,timeout=(20,60)) as r:
-            m=re.fullmatch(r"bytes 0-0/(\d+)",r.headers.get("Content-Range",""))
-            if r.status_code!=206 or not m:
-                raise RuntimeError("Audio archive does not support bounded HTTP range reads")
-            self.size=int(m[1])
+        self.cache_start=-1;self.cache=b"";self.transferred=0
+        self.size=None
+        self._fetch(0,0)
     def readable(self):return True
     def seekable(self):return True
     def tell(self):return self.pos
@@ -35,18 +35,54 @@ class RangeReader(io.RawIOBase):
         self.pos=(0 if whence==0 else self.pos if whence==1 else self.size)+n
         if self.pos<0:raise ValueError("Negative offset")
         return self.pos
+    def _fetch(self,start,end):
+        n=end-start+1
+        if self.transferred+n>self.MAX_TRANSFER:
+            raise RuntimeError("Research download transfer limit reached")
+        for attempt in range(3):
+            self.transferred+=n
+            if self.transferred>self.MAX_TRANSFER:
+                raise RuntimeError("Research download transfer limit reached")
+            retry=None
+            with self.session.get(self.url,headers={"Range":f"bytes={start}-{end}","Accept-Encoding":"identity"},
+                                  stream=True,timeout=(20,120)) as r:
+                cr=r.headers.get("Content-Range","")
+                if r.status_code==206:
+                    match=re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)",cr)
+                    if not match or int(match[1])!=start or int(match[2])!=end or (self.size is not None and int(match[3])!=self.size):
+                        raise RuntimeError(f"Invalid HTTP 206 Content-Range: {cr!r}; requested {start}-{end}")
+                    self.size=int(match[3])
+                    data=r.raw.read(n+1)
+                    if len(data)!=n:
+                        raise IOError(f"Incomplete range: got {len(data)}, expected {n}")
+                    return data
+                if r.status_code in (429,503) and attempt<2:
+                    header=r.headers.get("Retry-After","")
+                    # Honor numeric server backoff; if unavailable or too long, stop rather than hammering.
+                    if header.isdigit() and int(header)<=120:
+                        retry=max(1,int(header))
+                if retry is None:
+                    raise RuntimeError(f"Archive HTTP {r.status_code}; Content-Range={cr!r}; requested {start}-{end}; Retry-After={r.headers.get('Retry-After','')!r}")
+            print(f"Archive server requested retry in {retry}s",flush=True)
+            time.sleep(retry)
+        raise RuntimeError("Archive retry limit reached")
     def read(self,n=-1):
         n=min(self.size-self.pos,n if n>=0 else self.size-self.pos)
         if n<=0:return b""
         if n>MAX_MEMBER:raise RuntimeError("Oversized archive read")
-        start=self.pos;end=start+n-1
-        with self.session.get(self.url,headers={"Range":f"bytes={start}-{end}","Accept-Encoding":"identity"},stream=True,timeout=(20,90)) as r:
-            if r.status_code!=206 or r.headers.get("Content-Range")!=f"bytes {start}-{end}/{self.size}":
-                raise RuntimeError("Incorrect archive range response")
-            data=r.raw.read(n+1)
-        if len(data)!=n:raise IOError("Incomplete archive read")
-        self.pos+=n
-        return data
+        chunks=[]
+        while n:
+            if not self.cache_start<=self.pos<self.cache_start+len(self.cache):
+                start=(self.pos//self.BLOCK)*self.BLOCK
+                end=min(self.size,start+self.BLOCK)-1
+                self.cache=self._fetch(start,end)
+                self.cache_start=start
+                print(f"Archive block {start}-{end}; requested {self.transferred} bytes total",flush=True)
+            offset=self.pos-self.cache_start
+            part=self.cache[offset:offset+n]
+            chunks.append(part)
+            self.pos+=len(part);n-=len(part)
+        return b"".join(chunks)
 
 def canonical(label):
     s=label.strip().lower().replace("_","-")
@@ -149,6 +185,7 @@ def main():
                 member=matches[0]
                 if member.file_size>MAX_MEMBER or member.compress_size>MAX_MEMBER:raise RuntimeError("Track exceeds research limit")
                 folder=root/track;folder.mkdir()
+                print(f"Downloading RWC_P{track}: {member.file_size} uncompressed bytes",flush=True)
                 with archive.open(member) as src,(folder/"raw_audio.wav").open("wb") as dst:
                     shutil.copyfileobj(src,dst,1024*1024)
                 info=sf.info(folder/"raw_audio.wav")
@@ -182,4 +219,15 @@ def main():
     persist()
     print(json.dumps(report,indent=2),flush=True)
 
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        report_path=Path("real-structure-results/report.json")
+        if report_path.is_file():
+            report=json.loads(report_path.read_text())
+            report["status"]="failed"
+            report["error_type"]=type(exc).__name__
+            report["error"]=str(exc)
+            report_path.write_text(json.dumps(report,indent=2),encoding="utf-8")
+        raise

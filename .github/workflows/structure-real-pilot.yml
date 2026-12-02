@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/structure-real-pilot.yml'
       - 'experiments/structure/evaluate_real.py'
+      - 'tests/test_structure_range.py'
 permissions:
   contents: read
 jobs:
@@ -42,6 +43,8 @@ jobs:
           "$RUNNER_TEMP/structure-venv/bin/python" -m pip install -c /tmp/pipeline-constraints.txt 'all-in-one-infer @ git+https://github.com/openmirlab/all-in-one-infer.git@c83bc00800fe5e6edf568ace427fd35587d7d567'
           "$RUNNER_TEMP/structure-venv/bin/python" -m pip check
           echo "DRUMSCRIBE_STRUCTURE_PYTHON=$RUNNER_TEMP/structure-venv/bin/python" >> "$GITHUB_ENV"
+      - name: Verify bounded archive reader without network
+        run: python -m unittest discover -s tests -p test_structure_range.py -v
       - name: Evaluate three RWC tracks with human annotations
         run: PYTHONPATH=. python experiments/structure/evaluate_real.py
       - name: Save aggregate research metrics only

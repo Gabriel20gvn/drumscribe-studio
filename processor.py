@@ -232,7 +232,14 @@ def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs", p
         with torch.inference_mode():
             sources = apply_model(preloaded, wav[None], device=device, shifts=1,
                                   split=True, overlap=.25, progress=False)[0]
-        sources = sources.cpu() * std + ref.mean()
+        if os.environ.get("DRUMSCRIBE_BOUNDED_AUDIO") == "1":
+            # apply_model returns inference tensors; mutate only in inference mode.
+            with torch.inference_mode():
+                sources = sources.cpu()
+                sources.mul_(std).add_(ref.mean())
+            del wav, ref
+        else:
+            sources = sources.cpu() * std + ref.mean()
         os.makedirs(track_dir, exist_ok=True)
         for source, name in zip(sources, preloaded.sources):
             save_audio(source, os.path.join(track_dir, f"{name}.wav"),
@@ -246,22 +253,47 @@ def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs", p
             shutil.copy2(p, dest)
             stems[part] = dest
 
-    playback_arrays = []
-    sr = 44100
-    for part in ["vocals", "bass", "other"]:
-        if part in stems:
-            data, sr = sf.read(stems[part], always_2d=True)
-            playback_arrays.append(data)
+    if os.environ.get("DRUMSCRIBE_BOUNDED_AUDIO") == "1":
+        # Two passes preserve the original global peak normalization and float64 sum.
+        from contextlib import ExitStack
+        paths = [stems[p] for p in ("vocals", "bass", "other") if p in stems]
+        if paths:
+            with ExitStack() as stack:
+                readers = [stack.enter_context(sf.SoundFile(p)) for p in paths]
+                sr = readers[-1].samplerate
+                if any(r.samplerate != sr or r.channels != readers[0].channels for r in readers):
+                    raise ValueError("Incompatible playback stems")
+                remaining = min(len(r) for r in readers)
+                def blocks():
+                    for r in readers:
+                        r.seek(0)
+                    for offset in range(0, remaining, 65536):
+                        count = min(65536, remaining - offset)
+                        yield sum(r.read(count, dtype="float64", always_2d=True) for r in readers)
+                peak = max((float(np.max(np.abs(b))) for b in blocks()), default=0.0)
+                no_drums_wav = os.path.join(job_dir, "playback_sem_bateria.wav")
+                with sf.SoundFile(no_drums_wav, mode="w", samplerate=sr,
+                                  channels=readers[0].channels, subtype="PCM_16") as out:
+                    for block in blocks():
+                        out.write(block / peak * 0.95 if peak > 0.99 else block)
+                stems["no_drums"] = no_drums_wav
+    else:
+        playback_arrays = []
+        sr = 44100
+        for part in ["vocals", "bass", "other"]:
+            if part in stems:
+                data, sr = sf.read(stems[part], always_2d=True)
+                playback_arrays.append(data)
 
-    if playback_arrays:
-        min_len = min(arr.shape[0] for arr in playback_arrays)
-        mix = sum(arr[:min_len] for arr in playback_arrays)
-        peak = np.max(np.abs(mix))
-        if peak > 0.99:
-            mix = mix / peak * 0.95
-        no_drums_wav = os.path.join(job_dir, "playback_sem_bateria.wav")
-        sf.write(no_drums_wav, mix, sr, subtype="PCM_16")
-        stems["no_drums"] = no_drums_wav
+        if playback_arrays:
+            min_len = min(arr.shape[0] for arr in playback_arrays)
+            mix = sum(arr[:min_len] for arr in playback_arrays)
+            peak = np.max(np.abs(mix))
+            if peak > 0.99:
+                mix = mix / peak * 0.95
+            no_drums_wav = os.path.join(job_dir, "playback_sem_bateria.wav")
+            sf.write(no_drums_wav, mix, sr, subtype="PCM_16")
+            stems["no_drums"] = no_drums_wav
 
     mp3_stems = {}
     for key, wpath in stems.items():

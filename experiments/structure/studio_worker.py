@@ -1,5 +1,9 @@
 """Local, explicit research-only score generation; never publish to cloud."""
 import json
+import gc
+import resource
+import time
+import wave
 import os
 from pathlib import Path
 import sys
@@ -15,13 +19,27 @@ def main():
     from probe_models import load_models
     def progress(stage):
         temp=job/"phase.tmp";temp.write_text(stage);temp.replace(job/"phase.txt")
+    with wave.open(str(job/"upload.wav"),"rb") as source:
+        audio_seconds=source.getnframes()/source.getframerate()
+    total_started=time.monotonic()
     progress("Carregando modelos")
     models=load_models("cpu")
+    load_seconds=time.monotonic()-total_started
+    pipeline_started=time.monotonic()
     result=process_full_pipeline(url="",job_dir=str(job),uploaded_media_path=str(job/"upload.wav"),
         uploaded_media_name="audio.wav",preloaded_models=models,base_dir=None,github_token=None,
         progress_cb=lambda pct,msg:progress(f"Gerando partitura · {pct}%"))
     if result.get("cloud_synced") or result.get("library_id"):raise RuntimeError("Unexpected publication")
+    pipeline_seconds=time.monotonic()-pipeline_started
+    del models
+    gc.collect()
     progress("Identificando seções musicais")
-    analysis=add_sections(result,job,os.environ["DRUMSCRIBE_STRUCTURE_PYTHON"],research_only=True,timeout=180)
-    (job/"result.json").write_text(json.dumps({"result":result,"section_status":analysis["status"],"section_error_type":analysis.get("error_type")}))
+    analysis=add_sections(result,job,os.environ["DRUMSCRIBE_STRUCTURE_PYTHON"],research_only=True,timeout=480)
+    performance={"audio_seconds":round(audio_seconds,3),
+        "model_load_seconds":round(load_seconds,3),"pipeline_seconds":round(pipeline_seconds,3),
+        "sections_seconds":analysis["elapsed_seconds"],"worker_total_seconds":round(time.monotonic()-total_started,3),
+        "peak_worker_rss_mib":round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,1),
+        "peak_largest_child_rss_mib":round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss/1024,1),
+        "memory_definition":"Separate Linux per-process peak RSS values, not simultaneous or total server memory."}
+    (job/"result.json").write_text(json.dumps({"result":result,"section_status":analysis["status"],"section_error_type":analysis.get("error_type"),"performance":performance}))
 if __name__=="__main__":main()

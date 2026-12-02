@@ -14,12 +14,14 @@ on:
       - 'tests/studio_browser.cjs'
       - 'tests/studio_fixture.py'
       - 'tests/test_studio_environment.py'
+      - 'tests/test_studio_limits.py'
+      - 'tests/studio_restart.cjs'
 permissions:
   contents: read
 jobs:
   research:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CUDA_VISIBLE_DEVICES: ''
       OMP_NUM_THREADS: '2'
@@ -73,6 +75,7 @@ jobs:
       - name: Verify actual isolated Python selection
         run: |
           python -m unittest discover -s tests -p test_studio_environment.py -v
+          python -m unittest discover -s tests -p test_studio_limits.py -v
           python - <<'PY'
           import os, subprocess, tempfile
           from pathlib import Path
@@ -90,7 +93,8 @@ jobs:
           export DRUMSCRIBE_RESEARCH_ONLY=1
           export DRUMSCRIBE_EXPERIMENT_ROOT="$RUNNER_TEMP/studio-isolated"
           export STUDIO_FIXTURE="$RUNNER_TEMP/fixture.wav"
-          python tests/studio_fixture.py "$STUDIO_FIXTURE"
+          export STUDIO_EXPECT_FULL=1
+          python -c 'import os,hashlib; from benchmark_pipeline import fixture; p=os.environ["STUDIO_FIXTURE"]; fixture(p); print("Fixture SHA256:",hashlib.sha256(open(p,"rb").read()).hexdigest())'
           python -m uvicorn experiments.structure.serve_studio:app --host 127.0.0.1 --port 8765 > /tmp/studio.log 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true; cat /tmp/studio.log' EXIT
@@ -98,7 +102,16 @@ jobs:
             if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then break; fi
             sleep 1
           done
-          timeout 720 node tests/studio_browser.cjs
+          timeout 1320 node tests/studio_browser.cjs
+          kill "$server"
+          wait "$server" || true
+          python -m uvicorn experiments.structure.serve_studio:app --host 127.0.0.1 --port 8765 >> /tmp/studio.log 2>&1 &
+          server=$!
+          for i in $(seq 1 30); do
+            if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then break; fi
+            sleep 1
+          done
+          timeout 180 node tests/studio_restart.cjs
       - name: Save synthetic browser diagnostics only
         if: always()
         uses: actions/upload-artifact@v4

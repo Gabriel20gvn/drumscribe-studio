@@ -19,10 +19,13 @@ from fastapi.responses import FileResponse
 from .library_store import SectionStore,StoreError,require,MAX_XML,MAX_RECORD
 
 REPO=Path(__file__).resolve().parents[2]
-MAX_UPLOAD=16*1024*1024
+MAX_UPLOAD=64*1024*1024
+MAX_SECONDS=300
+MIN_FREE=2*1024*1024*1024
+WORKER_TIMEOUT=1200
 MAX_ITEMS=20
-MAX_LIBRARY=1024*1024*1024
-MAX_OUTPUT=128*1024*1024
+MAX_LIBRARY=2*1024*1024*1024
+MAX_OUTPUT=384*1024*1024
 AUDIO_NAMES={"drums.mp3","no_drums.mp3","vocals.mp3","bass.mp3","other.mp3"}
 
 def check_wav(data):
@@ -31,7 +34,7 @@ def check_wav(data):
             rate,n,channels=w.getframerate(),w.getnframes(),w.getnchannels()
             require(w.getsampwidth()==2 and channels in (1,2) and 8000<=rate<=48000,
                 "Use WAV PCM 16 bits, mono ou estéreo, 8–48 kHz",415)
-            require(8<=n/rate<=60,"Duração permitida: 8 a 60 segundos",400)
+            require(8<=n/rate<=MAX_SECONDS,f"Duração permitida: 8 a {MAX_SECONDS} segundos",400)
             require(len(w.readframes(n))==n*channels*2,"WAV incompleto",400)
     except (wave.Error,EOFError,ZeroDivisionError) as exc:raise StoreError(415,"WAV inválido") from exc
 
@@ -62,7 +65,7 @@ class Studio:
             require(len(list(self.library.iterdir()))<MAX_ITEMS,"Biblioteca experimental limitada a 20 músicas",507)
             used=sum(p.stat().st_size for p in self.library.rglob("*") if p.is_file())
             require(used+MAX_OUTPUT<=MAX_LIBRARY,"Espaço experimental insuficiente",507)
-            require(shutil.disk_usage(self.root).free>512*1024*1024,"Espaço livre insuficiente",507)
+            require(shutil.disk_usage(self.root).free>MIN_FREE,"Espaço livre insuficiente",507)
             item=uuid.uuid4().hex
             folder=self.jobs/item;folder.mkdir()
             try:(folder/"upload.wav").write_bytes(data)
@@ -88,7 +91,7 @@ class Studio:
                        DRUMSCRIBE_STRUCTURE_PYTHON=self.worker_python,HF_HUB_DISABLE_TELEMETRY="1")
             with subprocess.Popen([sys.executable,"-m","experiments.structure.studio_worker",str(job)],
                     cwd=REPO,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:
-                try:code=proc.wait(timeout=600)
+                try:code=proc.wait(timeout=WORKER_TIMEOUT)
                 except subprocess.TimeoutExpired:
                     os.killpg(proc.pid,signal.SIGKILL);proc.wait();raise RuntimeError("Worker timeout")
                 if code:raise RuntimeError("Worker failed")
@@ -97,7 +100,8 @@ class Studio:
             require(r["zip"]=="audio_kit_bateria.zip" and set(r["audio_mp3"].values())==AUDIO_NAMES,"Unexpected audio outputs")
             names=[r["musicxml"],r["midi"],r["zip"],*sorted(AUDIO_NAMES)]
             require(all((job/n).is_file() and not (job/n).is_symlink() for n in names),"Missing output")
-            require(sum((job/n).stat().st_size for n in names)<=MAX_OUTPUT,"Output limit")
+            output_bytes=sum((job/n).stat().st_size for n in names)
+            require(output_bytes<=MAX_OUTPUT,"Output limit")
             require((job/r["musicxml"]).stat().st_size<=MAX_XML,"Score too large")
             with zipfile.ZipFile(job/r["zip"]) as z:require(z.testzip() is None,"ZIP invalid")
             require((job/r["midi"]).read_bytes()[:4]==b"MThd","Invalid MIDI")
@@ -125,7 +129,7 @@ class Studio:
                 except Exception as exc:section_diagnostic="record_save:"+type(exc).__name__
             if not saved:print("Section fallback:",section_diagnostic,flush=True)
             state={"status":"completed","id":item,"sections":"suggested" if saved else "manual",
-                   "measures":meta["measures"],"bpm":meta["bpm"]}
+                   "measures":meta["measures"],"bpm":meta["bpm"],"output_bytes":output_bytes,"performance":data.get("performance",{})}
             if not saved:state["section_diagnostic"]=section_diagnostic
         except Exception as exc:
             print("Experimental worker failure:",type(exc).__name__,str(exc)[:160],flush=True)
@@ -135,7 +139,7 @@ class Studio:
             with self.lock:self.state=state
     def register(self,app,authorize):
         @app.get("/api/studio",dependencies=[Depends(authorize)])
-        def config():return {"experimental":True,"max_bytes":MAX_UPLOAD,"max_seconds":60}
+        def config():return {"experimental":True,"max_bytes":MAX_UPLOAD,"max_seconds":MAX_SECONDS}
         @app.get("/api/studio/status",dependencies=[Depends(authorize)])
         def status():return self.status()
         @app.post("/api/studio/generate",dependencies=[Depends(authorize)],status_code=202)
@@ -143,7 +147,7 @@ class Studio:
             require(request.headers.get("content-type","").split(";")[0] in ("audio/wav","audio/x-wav","application/octet-stream"),"Envie WAV",415)
             length=request.headers.get("content-length","")
             require(length.isascii() and length.isdigit() and len(length)<=9,"Content-Length obrigatório",411)
-            require(int(length)<=MAX_UPLOAD,"Limite de 16 MiB",413)
+            require(int(length)<=MAX_UPLOAD,"Limite de 64 MiB",413)
             body=bytearray()
             async for chunk in request.stream():
                 require(len(body)+len(chunk)<=MAX_UPLOAD,"Limite de 16 MiB",413);body.extend(chunk)

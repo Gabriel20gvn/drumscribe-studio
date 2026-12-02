@@ -17,12 +17,16 @@ const fs=require("node:fs");
   await page.locator("#studio-title").fill("Teste de integração");
   await page.locator("#studio-file").setInputFiles(process.env.STUDIO_FIXTURE);
   await page.locator("#studio-generate").click();
-  await page.waitForFunction(()=>document.getElementById("studio-status").textContent.includes("Partitura pronta"),{},{timeout:620000});
+  await page.waitForFunction(()=>document.getElementById("studio-status").textContent.includes("Partitura pronta"),{},{timeout:1220000});
   const s=await (await ctx.request.get(origin+"/api/studio/status")).json();
   console.log("Generation result",JSON.stringify(s));
   assert.equal(s.status,"completed");assert.equal(s.sections,"suggested",JSON.stringify(s));assert.ok(s.measures>0);
+  assert.ok(s.performance.worker_total_seconds>0);
+  assert.ok(s.performance.peak_worker_rss_mib>0);
+  if(process.env.STUDIO_EXPECT_FULL==="1"){assert.equal(s.performance.audio_seconds,300);assert.ok(Math.abs(s.bpm-120)<2);assert.ok(Math.abs(s.measures-150)<=2);}
+  assert.ok(s.output_bytes>0);
   await page.locator("#studio-open").click();
-  await page.waitForFunction(id=>remote?.id===id&&renderReady,s.id,{timeout:30000});
+  await page.waitForFunction(id=>remote?.id===id&&renderReady,s.id,{timeout:90000});
   assert.equal(await page.evaluate(()=>remote.revision),1);
   assert.equal(await page.locator("#staff .staff-section").count(),s.measures);
   const score=await (await ctx.request.get(origin+"/api/section-library/"+s.id+"/score")).body();
@@ -35,7 +39,8 @@ const fs=require("node:fs");
   await page.waitForFunction(()=>Number.isFinite(audio.duration)&&audio.duration>0);
   assert.equal((await ctx.request.get(origin+"/api/studio/media/"+s.id+"/meta.json")).status(),404);
   assert.equal((await ctx.request.get(origin+"/api/studio/media/"+s.id+"/partitura_bateria.mid")).status(),200);
-  assert.equal((await ctx.request.get(origin+"/api/studio/media/"+s.id+"/audio_kit_bateria.zip")).status(),200);
+  const zip=await ctx.request.get(origin+"/api/studio/media/"+s.id+"/audio_kit_bateria.zip",{headers:{Range:"bytes=0-3"}});
+  assert.equal(zip.status(),206);assert.equal((await zip.body()).subarray(0,2).toString(),"PK");
   await page.reload();await page.waitForFunction(()=>renderReady);
   await page.locator("#library-connect").click();
   await page.locator("#library-item").selectOption(s.id);await page.locator("#library-open").click();
@@ -48,7 +53,7 @@ const fs=require("node:fs");
   assert.deepEqual(errors,[]);
   fs.mkdirSync("studio-results",{recursive:true});
   await page.screenshot({path:"studio-results/mobile.png"});
-  fs.writeFileSync("studio-results/report.json",JSON.stringify({status:"passed",measures:s.measures,bpm:s.bpm,section_status:s.sections,revision:2,score_unchanged:true,audio_playable:true,authenticated:true,limitations:"Synthetic local research fixture only"},null,2));
+  fs.writeFileSync("studio-results/report.json",JSON.stringify({status:"passed",id:s.id,measures:s.measures,bpm:s.bpm,section_status:s.sections,revision:2,score_unchanged:true,score_sha256:require("node:crypto").createHash("sha256").update(score).digest("hex"),audio_playable:true,authenticated:true,output_bytes:s.output_bytes,performance:s.performance,limitations:"Synthetic local research fixture only; peak RSS figures are separate process maxima"},null,2));
   console.log("PASS",JSON.stringify(s));
   }catch(e){console.error("Browser errors",errors);console.error("Status",await page.locator("#studio-status").textContent().catch(()=>null));fs.mkdirSync("studio-results",{recursive:true});await page.screenshot({path:"studio-results/failure.png"}).catch(()=>{});throw e}
  finally{await browser.close()}

@@ -1,9 +1,9 @@
 /* Optional authenticated local generator. Existing preview remains usable without it. */
 (async()=>{
  "use strict";
- let resultId=null,busy=false,poll=null;
+ let resultId=null,busy=false,poll=null,maxBytes=0;
  const panel=$("studio-panel"),status=$("studio-status");
- try{const r=await (await privateFetch("/api/studio")).json();if(!r.experimental)return;panel.hidden=false}catch(e){return}
+ try{const r=await (await privateFetch("/api/studio")).json();if(!r.experimental||!Number.isSafeInteger(r.max_bytes)||r.max_bytes<=0)return;maxBytes=r.max_bytes;panel.hidden=false}catch(e){return}
  function display(s){
   busy=s.status==="running";$("studio-generate").disabled=busy;
   if(busy){status.textContent=s.phase||"Processando";$("studio-open").disabled=true;}
@@ -20,7 +20,7 @@
  $("studio-generate").onclick=async()=>{
   if(busy)return;
   const file=$("studio-file").files[0];
-  if(!file||file.size>16*1024*1024){status.textContent="Escolha um WAV de até 16 MiB.";return}
+  if(!file||file.size>maxBytes){status.textContent="Escolha um WAV de até "+Math.floor(maxBytes/1024/1024)+" MiB.";return}
   busy=true;$("studio-generate").disabled=true;$("studio-open").disabled=true;clearTimeout(poll);
   status.textContent="Enviando áudio...";
   try{

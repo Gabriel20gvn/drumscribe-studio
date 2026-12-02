@@ -1,4 +1,4 @@
-name: DrumScribe research container 5 GiB validation
+name: DrumScribe research container 4 GiB validation
 on:
   workflow_dispatch:
     inputs:
@@ -6,7 +6,7 @@ on:
         description: 'Memory limit (GiB)'
         type: choice
         options: ['5', '4']
-        default: '5'
+        default: '4'
       lazy_models:
         description: 'Load models sequentially'
         type: boolean
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '5' }}
+      STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:

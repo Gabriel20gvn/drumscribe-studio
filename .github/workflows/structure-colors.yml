@@ -1,0 +1,36 @@
+name: DrumScribe section colors validation
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/structure-colors.yml'
+      - 'experiments/structure/sections.js'
+      - 'experiments/structure/index.html'
+      - 'tests/structure_sections.test.cjs'
+permissions:
+  contents: read
+jobs:
+  sections:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test independent section mapping and manual editing
+        run: node --test tests/structure_sections.test.cjs
+      - name: Check browser script syntax
+        run: |
+          node --check experiments/structure/sections.js
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          html=Path('experiments/structure/index.html').read_text()
+          scripts=re.findall(r'<script>(.*?)</script>',html,re.S)
+          assert len(scripts)==1
+          Path('/tmp/section-browser.js').write_text(scripts[0])
+          PY
+          node --check /tmp/section-browser.js

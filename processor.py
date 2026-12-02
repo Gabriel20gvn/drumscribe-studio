@@ -228,7 +228,14 @@ def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs", p
         std = ref.std()
         if not torch.isfinite(std) or std.item() <= 0:
             raise ValueError("Invalid or silent audio")
-        wav = (wav - ref.mean()) / std
+        if os.environ.get("DRUMSCRIBE_BOUNDED_AUDIO") == "1":
+            # Preserve subtraction/division order while avoiding two full waveform copies.
+            mean = ref.mean()
+            wav.sub_(mean).div_(std)
+            del ref
+        else:
+            mean = ref.mean()
+            wav = (wav - mean) / std
         with torch.inference_mode():
             sources = apply_model(preloaded, wav[None], device=device, shifts=1,
                                   split=True, overlap=.25, progress=False)[0]
@@ -236,8 +243,8 @@ def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs", p
             # apply_model returns inference tensors; mutate only in inference mode.
             with torch.inference_mode():
                 sources = sources.cpu()
-                sources.mul_(std).add_(ref.mean())
-            del wav, ref
+                sources.mul_(std).add_(mean)
+            del wav
         else:
             sources = sources.cpu() * std + ref.mean()
         os.makedirs(track_dir, exist_ok=True)

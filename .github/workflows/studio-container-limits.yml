@@ -137,6 +137,35 @@ jobs:
           p.write_text(json.dumps(report,indent=2))
           print("Restricted container report",json.dumps(report))
           PY
+      - name: Compare Gospel score with annotated drum onsets
+        run: |
+          curl --fail --location --retry 3 -o gospel-class.txt 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/class/MusicDelta_Gospel_class.txt'
+          curl --fail --location --retry 3 -o gospel-beats.txt 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/beats/MusicDelta_Gospel_MIX.beats'
+          python - <<'PY'
+          import hashlib,json,statistics
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          from benchmark_pipeline import events_from_score,compare
+          def verified(path,sha):
+              b=Path(path).read_bytes()
+              assert hashlib.sha1(("blob "+str(len(b))+chr(0)).encode()+b).hexdigest()==sha
+              return [line.split() for line in b.decode().splitlines() if line.strip()]
+          labels={"KD":"kick","SD":"snare","HH":"hihat","TT":"tom","CY":"crash"}
+          rows=verified("gospel-class.txt","09975477f7d272ddc61c8974fda95d955db3ae28")
+          assert all(label in labels for _,label in rows)
+          expected=[(labels[label],float(t)) for t,label in rows]
+          beats=[float(t) for t,_ in verified("gospel-beats.txt","70e4c077e6b1e00b58340e59310567b9aedfb890")]
+          root=ET.parse("studio-results/score.musicxml").getroot()
+          offset=float(root.findtext(".//miscellaneous-field[@name='drumscribe-audio-offset-seconds']"))
+          p=Path("studio-results/report.json")
+          report=json.loads(p.read_text())
+          actual=events_from_score(root,report["bpm"],offset)
+          assert expected and actual
+          metrics={"reference":"MDB Drums MusicDelta Gospel, CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, fixed tempo grid, no accuracy threshold; zero-reference classes not interpretable as recall."}
+          report["annotation_comparison"]=metrics
+          p.write_text(json.dumps(report,indent=2))
+          print("GOSPEL_NOTE_METRICS",json.dumps(metrics))
+          PY
       - name: Container diagnostics
         if: always()
         run: |

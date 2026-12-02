@@ -9,7 +9,7 @@
 </style></head>
 <body><main>
 <h1>🥁 DrumScribeStudio — seções musicais</h1>
-<p>Experimento local. A grade usa o renderizador original. Os arquivos escolhidos são lidos somente no navegador; nada é enviado ao servidor. As notas e o tempo não são alterados.</p>
+<p>Experimento. Arquivos escolhidos localmente permanecem no navegador. Na biblioteca privada, apenas as marcações são enviadas ao servidor ao salvar; as partituras são lidas sem alteração.</p>
 <section class="panel">
 <label>Partitura MusicXML (opcional)<input id="xml" type="file" accept=".musicxml,.xml"></label>
 <label>Relatório de estrutura JSON (opcional)<input id="json" type="file" accept=".json"></label>
@@ -24,6 +24,7 @@
 <button id="reset-colors">Restaurar cores padrão</button>
 <button id="save-sections" disabled>Salvar nesta partitura</button>
 <p id="save-state" role="status"></p>
+<section aria-label="Biblioteca privada experimental"><strong>Biblioteca privada</strong><p>Conecte somente ao servidor autenticado desta página. Carregar uma música substitui a visualização atual; faça backup das alterações antes de trocar.</p><button id="library-connect">Consultar biblioteca</button><label>Música<select id="library-item" disabled></select></label><button id="library-open" disabled>Abrir música</button><button id="library-save" disabled>Salvar no servidor</button><button id="library-reload" disabled>Recarregar marcações do servidor</button><p id="library-status" role="status"></p></section>
 <div id="legend" aria-label="Navegar por seção"></div></section>
 <section class="panel">
 <label>Visualização <select id="view"><option value="staff">Partitura tradicional</option><option value="grid">Grade de bateria</option></select></label>
@@ -43,6 +44,89 @@ const {TYPES,mapSegments,editRange,annotateGrid,defaults,validateRecord}=DrumSec
 let score=[], marks=[], rendered, timing={bpm:120,offset:.24,measures:32};
 let api=null, audioUrl=null, activeBar=-1, renderReady=false;
 let fingerprint=null,palette=defaults(),loadingId=0;
+let remote=null,remoteBusy=false,editVersion=0;
+let catalog=new Map();
+const remoteStatus=message=>{$("library-status").textContent=message};
+function remoteControls(){
+ $("library-connect").disabled=remoteBusy;
+ $("library-item").disabled=remoteBusy||!catalog.size;
+ $("library-open").disabled=remoteBusy||!catalog.size;
+ $("library-save").disabled=remoteBusy||!remote||!fingerprint;
+ $("library-reload").disabled=remoteBusy||!remote;
+}
+async function privateFetch(path,options={}){
+ const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});
+ if(!response.ok){
+  let detail;try{detail=(await response.json()).detail}catch(e){}
+  const error=Error(typeof detail==="string"?detail:"Servidor indisponível ("+response.status+")");
+  error.status=response.status;throw error;
+ }
+ return response;
+}
+async function remoteAction(fn){
+ if(remoteBusy)return;
+ remoteBusy=true;remoteControls();
+ try{await fn()}catch(e){remoteStatus(e.status===409?"Conflito: "+e.message+" Suas alterações locais foram mantidas.":e.message)}
+ finally{remoteBusy=false;remoteControls()}
+}
+$("library-connect").onclick=()=>remoteAction(async()=>{
+ const result=await (await privateFetch("/api/section-library")).json();
+ catalog=new Map(result.items.map(item=>[item.id,item]));
+ $("library-item").replaceChildren();
+ for(const item of catalog.values()){const el=document.createElement("option");el.value=item.id;el.textContent=item.title;$("library-item").append(el)}
+ remoteStatus(catalog.size?catalog.size+" músicas disponíveis no servidor.":"Nenhuma música disponível.");
+});
+async function hashScore(data){
+ const bytes=await crypto.subtle.digest("SHA-256",data);
+ return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+}
+$("library-open").onclick=()=>remoteAction(async()=>{
+ const id=$("library-item").value,item=catalog.get(id);
+ if(!item)throw Error("Selecione uma música.");
+ if(editVersion&& !confirm("Abrir outra música? Salve ou exporte suas alterações antes de continuar."))return;
+ const request=loadingId, edits=editVersion;
+ const path=encodeURIComponent(id);
+ const data=new Uint8Array(await (await privateFetch("/api/section-library/"+path+"/score")).arrayBuffer());
+ const current=await (await privateFetch("/api/sections/"+path)).json();
+ const key=await hashScore(data);
+ if(key!==current.fingerprint||key!==item.fingerprint)throw Error("A partitura mudou. Consulte a biblioteca novamente.");
+ const bars=parseDrumGrid(data);
+ if(!bars||bars.length!==item.timing.measures)throw Error("Partitura incompatível");
+ if(current.record)validateRecord(current.record,key,item.timing);
+ if(request!==loadingId||edits!==editVersion)throw Error("A edição mudou durante o carregamento. Tente novamente.");
+ if(!await openScore(data,bars,item.timing,[]))return;
+ remote={id,revision:current.revision,fingerprint:key};
+ if(current.record)applyRecord(current.record);
+ editVersion=0;
+ remoteStatus(item.title+" · revisão "+remote.revision+(current.record?" · marcações recuperadas.":" · sem marcações no servidor."));
+});
+$("library-save").onclick=()=>remoteAction(async()=>{
+ if(!remote)throw Error("Abra uma música da biblioteca.");
+ const target=remote, edits=editVersion;
+ const payload=record();
+ const result=await (await privateFetch("/api/sections/"+encodeURIComponent(target.id),{
+  method:"PUT",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({expected_revision:target.revision,record:payload})
+ })).json();
+ if(remote!==target)return;
+ if(result.fingerprint!==fingerprint)throw Error("Resposta incompatível");
+ remote.revision=result.revision;
+ if(edits===editVersion)editVersion=0;
+ remoteStatus("Salvo no servidor · revisão "+result.revision+(edits!==editVersion&&editVersion!==0?" · há novas alterações locais.":"."));
+});
+$("library-reload").onclick=()=>remoteAction(async()=>{
+ if(!remote)return;
+ if(editVersion&&!confirm("Substituir as marcações atuais pelas do servidor? Exporte um backup antes de continuar."))return;
+ const target=remote, edits=editVersion;
+ const result=await (await privateFetch("/api/sections/"+encodeURIComponent(target.id))).json();
+ if(remote!==target||edits!==editVersion)throw Error("A edição mudou durante a consulta.");
+ if(result.fingerprint!==fingerprint)throw Error("Partitura atualizada; abra a música novamente.");
+ if(result.record)applyRecord(result.record);
+ else {marks=mapSegments([],timing);palette=defaults();$("enabled").checked=true;syncColors();refresh()}
+ remote.revision=result.revision;editVersion=0;
+ remoteStatus("Marcações recuperadas · revisão "+result.revision+".");
+});
+remoteControls();
 const STORAGE_PREFIX="drumscribe.experimental.sections.v2:";
 const colorInputs={};
 for(const [key,[name]] of Object.entries(TYPES)){
@@ -52,7 +136,7 @@ for(const [key,[name]] of Object.entries(TYPES)){
  input.oninput=()=>{palette={...palette,[key]:input.value};refresh();dirty()};
 }
 function syncColors(){for(const key of Object.keys(colorInputs))colorInputs[key].value=palette[key]}
-function dirty(){$("save-state").textContent="Alterações ainda não salvas."}
+function dirty(){editVersion++;$("save-state").textContent="Alterações ainda não salvas."}
 function record(){return validateRecord({version:2,fingerprint,timing,bars:marks,palette,enabled:$("enabled").checked},fingerprint,timing)}
 function applyRecord(data){const r=validateRecord(data,fingerprint,timing);marks=r.bars;palette=r.palette;$("enabled").checked=r.enabled;syncColors();refresh()}
 function save(){
@@ -64,10 +148,11 @@ $("save-sections").onclick=save;
 $("reset-colors").onclick=()=>{palette=defaults();syncColors();refresh();dirty()};
 async function openScore(data,bars,meta,segments){
  const request=++loadingId;
+ remote=null;editVersion=0;remoteControls();remoteStatus("");
  $("save-sections").disabled=true;
  fingerprint=null;
  let id=null;
- try{const bytes=await crypto.subtle.digest("SHA-256",data);id=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("")}catch(e){}
+ try{id=await hashScore(data)}catch(e){}
  if(request!==loadingId)return false;
  fingerprint=id;palette=defaults();$("enabled").checked=true;syncColors();
  // Do not carry an audio file from the preceding score to a different one.
@@ -77,7 +162,7 @@ async function openScore(data,bars,meta,segments){
  $("save-sections").disabled=!id;
  $("save-state").textContent=id?"Nenhuma marcação salva para esta partitura.":"Identificação indisponível: abra em HTTPS ou localhost.";
  if(id){try{const stored=localStorage.getItem(STORAGE_PREFIX+id);if(stored){applyRecord(JSON.parse(stored));$("save-state").textContent="Marcações e cores restauradas desta partitura."}}catch(e){$("save-state").textContent="Não foi possível restaurar as marcações: "+e.message}}
- return true;
+ remoteControls();return true;
 }
 const staff=$("staff"), audio=$("audio");
 function paintStaff(){

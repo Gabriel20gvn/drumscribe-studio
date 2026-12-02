@@ -41,7 +41,7 @@ class SectionStore:
     def connect(self):
         return sqlite3.connect(self.database, timeout=10)
 
-    def item(self, item_id):
+    def score(self, item_id):
         require(isinstance(item_id,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}",item_id), "ID inválido")
         folder = self.library / item_id
         require(folder.is_dir() and not folder.is_symlink(), "Partitura não encontrada",404)
@@ -63,9 +63,26 @@ class SectionStore:
             with xml.open("rb") as f:
                 data=f.read(MAX_XML+1)
             require(len(data)<=MAX_XML,"Partitura muito grande")
-            return hashlib.sha256(data).hexdigest(),timing
+            return data,timing,str(meta.get("title") or item_id)[:200]
         except (ValueError,KeyError,TypeError,AttributeError,OSError) as exc:
             raise StoreError(409,"Metadados da biblioteca inválidos") from exc
+
+    def item(self, item_id):
+        data,timing,_=self.score(item_id)
+        return hashlib.sha256(data).hexdigest(),timing
+
+    def catalog(self):
+        items=[]
+        for folder in sorted(self.library.iterdir(),key=lambda p:p.name):
+            if len(items)>=500:
+                break
+            try:
+                data,timing,title=self.score(folder.name)
+                items.append({"id":folder.name,"title":title,"timing":timing,
+                              "fingerprint":hashlib.sha256(data).hexdigest()})
+            except StoreError:
+                continue
+        return {"items":items}
 
     def validate(self, record, fingerprint, timing):
         require(isinstance(record,dict) and record.get("version")==2,"Formato inválido")

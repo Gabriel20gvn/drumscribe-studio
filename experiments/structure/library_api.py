@@ -2,12 +2,16 @@
 import hmac
 import json
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, FileResponse
+from pathlib import Path
+import re
+import hashlib
+from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPBasic
 from fastapi import Depends
 from .library_store import SectionStore, StoreError, MAX_RECORD
 
-def create_app(store: SectionStore, user: str, password: str, origin: str):
+def create_app(store: SectionStore, user: str, password: str, origin: str, preview_root=None):
     if not user or ":" in user or len(password)<24 or not origin.startswith(("https://","http://127.0.0.1:")):
         raise ValueError("Private origin and strong credentials required")
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
@@ -48,5 +52,36 @@ def create_app(store: SectionStore, user: str, password: str, origin: str):
             raise StoreError(400,"JSON inválido")
         if not isinstance(payload,dict):
             raise StoreError(400,"JSON inválido")
-        return store.save(item_id,payload.get("record"),payload.get("expected_revision"))
+        return await run_in_threadpool(store.save,item_id,payload.get("record"),payload.get("expected_revision"))
+
+    @app.get("/api/section-library",dependencies=[Depends(authorize)])
+    def catalog():
+        return store.catalog()
+
+    @app.get("/api/section-library/{item_id}/score",dependencies=[Depends(authorize)])
+    def score(item_id:str):
+        data,_,_=store.score(item_id)
+        return Response(data,media_type="application/vnd.recordare.musicxml+xml",
+                        headers={"X-Score-Fingerprint":hashlib.sha256(data).hexdigest()})
+
+    # Opt-in, same-origin preview. Never serve the repository root, database or library directory.
+    if preview_root is not None:
+        root=Path(preview_root).resolve(strict=True)
+        assets={"experiments/structure/":"experiments/structure/index.html",
+                "experiments/structure/index.html":"experiments/structure/index.html",
+                "experiments/structure/sections.js":"experiments/structure/sections.js",
+                "experiments/structure/staff-sections.js":"experiments/structure/staff-sections.js",
+                "score-format.js":"score-format.js","drum-grid.js":"drum-grid.js",
+                "vendor/alphatab/alphaTab.min.js":"vendor/alphatab/alphaTab.min.js"}
+        @app.get("/{asset:path}",dependencies=[Depends(authorize)])
+        def preview_asset(asset:str):
+            name=assets.get(asset)
+            if name is None and re.fullmatch(r"vendor/alphatab/font/[A-Za-z0-9_.-]+\\.(?:woff2?|ttf|otf|eot|svg)",asset):
+                name=asset
+            if name is None:
+                raise StoreError(404,"Recurso não disponível")
+            path=(root/name).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                raise StoreError(404,"Recurso não disponível")
+            return FileResponse(path)
     return app

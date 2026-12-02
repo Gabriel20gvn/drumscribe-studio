@@ -1,0 +1,64 @@
+name: DrumScribe private library browser synchronization
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/section-sync.yml'
+      - 'experiments/structure/library_store.py'
+      - 'experiments/structure/library_api.py'
+      - 'experiments/structure/serve_library_preview.py'
+      - 'experiments/structure/index.html'
+      - 'tests/section_library_browser.cjs'
+      - 'tests/library_preview_fixture.py'
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install test dependencies
+        run: |
+          python -m pip install fastapi==0.115.12 uvicorn==0.34.2 httpx==0.28.1
+          npm install --no-save --ignore-scripts --no-package-lock playwright@1.56.1
+          if command -v google-chrome >/dev/null; then
+            echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            npx playwright install chromium
+          fi
+      - name: Run two independent browsers against temporary authenticated API
+        run: |
+          export DRUMSCRIBE_USER=ci-user
+          export DRUMSCRIBE_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+          echo "::add-mask::$DRUMSCRIBE_PASSWORD"
+          export DRUMSCRIBE_ORIGIN=http://127.0.0.1:8765
+          export DRUMSCRIBE_LIBRARY="$RUNNER_TEMP/sync-library"
+          export DRUMSCRIBE_SECTIONS_DB="$RUNNER_TEMP/sync-private/sections.sqlite"
+          python tests/library_preview_fixture.py "$DRUMSCRIBE_LIBRARY"
+          find "$DRUMSCRIBE_LIBRARY" -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/library-before.sha256
+          python -m uvicorn experiments.structure.serve_library_preview:app --host 127.0.0.1 --port 8765 > /tmp/section-sync.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat /tmp/section-sync.log' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/section-library" -o /dev/null; then break; fi
+            sleep 1
+          done
+          timeout 180 node tests/section_library_browser.cjs
+          sha256sum -c /tmp/library-before.sha256
+      - name: Save browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-section-sync
+          path: section-sync-results/
+          retention-days: 3
+          if-no-files-found: warn

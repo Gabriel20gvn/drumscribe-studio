@@ -17,6 +17,7 @@ on:
       - '.github/workflows/studio-container-limits.yml'
       - 'Dockerfile.studio-research'
       - 'Dockerfile.studio-research.dockerignore'
+      - 'processor.py'
       - 'tests/studio_cgroup.py'
       - 'experiments/structure/studio_worker.py'
       - 'tests/test_studio_failures.py'

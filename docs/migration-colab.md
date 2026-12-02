@@ -36,3 +36,31 @@ Documentação oficial consultada em 01/12/2026: https://huggingface.co/docs/hub
 - [Gradio sintético aprovado](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46781881282): 24 segundos em 36,567 s, 120,06 BPM, 12 compassos; MusicXML, MIDI, ZIP, bateria e playback verificados. CPU; modelos previamente carregados; sem biblioteca persistente. O pacote oficial de teste continua sintético, sem uploads.
 - Novo `experiments/zerogpu/private_upload.py`: protótipo separado que falha fora do modo de teste CPU local e sem credenciais; somente loopback, autenticação do Gradio, WAV PCM16 mono/estéreo, 8–48 kHz, máximo de 16 MiB e 60 s, um processamento por vez, fila de dois, cache temporário com limpeza configurada e retenção limitada de resultados na atividade de geração. Sem link externo, cookies, token ou publicação da biblioteca. Não incluído no pacote Space. Teste apenas com áudio artificial; não usar gravações pessoais antes de comprovar isolamento de cache/arquivos, expiração, controle de acesso remoto e segurança. Limites de upload e duração são escolhas experimentais, não requisitos definitivos.
 - Contrato de integração: `/generate_upload` via cliente Gradio retorna relatório (BPM, compassos, offset, duração, status) e oito arquivos (MusicXML, MIDI, ZIP, drums/no_drums/vocals/bass/other). O site atual usa POST /api/process, polling /api/status e /api/files, além de /api/library; não é substituição direta. Antes de conectar: escolher gateway autenticado de mesma origem ou adaptador explícito para Gradio, testar autenticação e CORS no navegador, progresso/cancelamento, reprodução e downloads protegidos, sincronização e persistência da biblioteca. Não armazenar novos segredos no HTML/localStorage, não mudar o site oficial, não expor API pública de upload. Priorizar um adaptador após escolher hospedagem; o cliente Python em teste valida apenas o contrato local. Link YouTube continua pendente, assim como comparação GPU e correções do issue #1.
+
+
+## 02/12/2026 — estado da migração e gates de aprovação
+
+Evidências confirmadas:
+- [Laboratório integrado de cinco minutos](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46931192978): 150 compassos, 120 BPM, persistência de correções após reiniciar servidor e abrir outro navegador. Biblioteca experimental separada da oficial.
+- [Comparação A/B de RAM](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46933858835): mesma gravação sintética de 300 s e mesmo runner. RSS simultâneo amostrado da árvore do servidor: 5374,0 MiB (combined) versus 3456,5 MiB (split), redução de 35,68%. Tempo do worker: 426,281 s versus 421,099 s. Bumbo F1 0,973 em ambos; caixa 0,990 versus 0,992; chimbal 1,000 arredondado em ambos. Tons e pratos não detectados em ambos; manter issue #1 aberto. Uma execução por modo, caches não completamente controlados, RSS pode duplicar páginas compartilhadas e perder picos. Não é medição de RAM física nem precisão de músicas reais.
+- [Nova interface experimental](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46935452636): teste de navegador aprovado, linha do tempo, salto de compassos, edição, áudio, zoom e persistência local. [Regressão integrada com a interface nova](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46935452631) ainda em execução no momento deste registro.
+
+Decisão: usar split como candidato local de pesquisa; não alterar main, Colab, biblioteca oficial nem URLs de produção. A economia medida não aprova hospedagem com apenas 4 GiB. Planejar teste sob limite de 6 GiB (incluindo processo web, memória de upload, bibliotecas, pico de processamento, etc.) antes de reduzir o requisito. A arquitetura local FastAPI/SQLite não é automaticamente compatível com Gradio ZeroGPU. O pacote ZeroGPU sintético anterior continua separado e não incorpora o laboratório nem seus arquivos.
+
+### Gates para uma migração reversível
+- [x] Compatibilidade CPU e geração integrada de cinco minutos em runner de desenvolvimento.
+- [x] Evidência experimental de redução de RSS, sem regressão dos indicadores sintéticos por instrumento.
+- [x] Persistência em biblioteca experimental após reinício, sem mudança da partitura.
+- [x] Teste visual isolado em navegador.
+- [ ] Confirmar regressão integrada da interface nova.
+- [ ] Empacotar candidato local com dependências fixadas, teste de memória sob limite real e teste de falhas.
+- [ ] Validar elegibilidade de hospedagem sem cartão/mensalidade; não presumir que ZeroGPU está disponível. A revisão de elegibilidade já está planejada para 22/12/2026.
+- [ ] Se ZeroGPU disponível, testar somente pacote sintético primeiro: importações, CUDA real, tempo reservado/consumido, fila e quota. Depois decidir arquitetura compatível, sem presumir que subprocessos CUDA ou armazenamento permanente funcionam.
+- [ ] Resolver licença dos pesos All-in-One antes de distribuição/uso fora do permitido. Manter classificação manual como opção sem o modelo.
+- [ ] Validar autenticação e isolamento, TLS, limites de requisição/duração, memória e disco, retenção, prevenção de abuso, persistência, reprodução e downloads no navegador. Não expor o servidor de laboratório por túnel.
+- [ ] Preservar/acessar biblioteca original com autorização explícita, backup verificável e teste de restauração em cópia. Nunca publicar arquivos privados no GitHub público.
+- [ ] Recuperar ou validar funcionalidade de links autorizados e fluxo do site existente; a versão experimental é upload WAV local, não substituto completo.
+- [ ] Obter aprovação explícita para trocar o backend oficial. Manter configuração Colab e possibilidade de reversão, sem alterar dados originais.
+- [ ] Após migração aprovada, tratar problemas musicais registrados e validar com gravações reais anotadas.
+
+GitHub Actions é exclusivamente ambiente de testes. Nenhuma hospedagem remota foi contratada nem implantada nesta etapa.

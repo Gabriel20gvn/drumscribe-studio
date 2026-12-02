@@ -4,6 +4,7 @@
 <title>DrumScribeStudio — Seções experimentais</title>
 <style>
 *{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#101827;color:#f1f5f9;margin:0;padding:20px}main{max-width:980px;margin:auto}h1{font-size:1.6rem}p{color:#b8c5d6;line-height:1.5}.panel{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px;margin:14px 0}label{display:block;margin:8px 0}button,input,select{font:inherit;padding:9px;border:1px solid #64748b;border-radius:7px;background:#0f172a;color:#fff;max-width:100%}button{cursor:pointer;background:#2563eb;border-color:#2563eb}button:focus-visible{outline:3px solid #fde047}#editor{display:flex;gap:10px;flex-wrap:wrap;align-items:end}#editor input{width:85px}#legend{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}#legend button{font-size:.85rem;background:#1e293b;border-left:6px solid var(--section-color)}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}.drum-grid-card{background:#fff;color:#172033;border:2px solid #cbd5e1;border-radius:8px;overflow:hidden;scroll-margin-top:15px}.drum-grid-heading{padding:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.drum-grid-heading span{font-size:.8rem}.section-colored{border-color:var(--section-color);border-left-width:7px}.section-colored .drum-grid-heading{background:color-mix(in srgb,var(--section-color) 13%,white)}.structure-label{font-weight:700;color:var(--section-color);margin-left:auto}.drum-grid-svg{width:100%;display:block}.grid-beat{fill:#f8fafc}.grid-beat-alt{fill:#edf2f7}.grid-beat-line,.grid-lane-line{stroke:#cbd5e1;stroke-width:.7}.grid-label rect{fill:#e2e8f0}.grid-label text,.grid-count,.grid-hit{font-family:system-ui;fill:#172033;text-anchor:middle;dominant-baseline:middle;font-size:12px}.grid-hit{font-weight:bold}.grid-playhead{display:none}.grid-main-count{font-weight:bold}.grid-ghost{font-size:10px}.status{min-height:1.5em}input[type=checkbox]{width:auto}input[type=file]{width:100%}
+#staff-shell{background:#fff;border-radius:8px;overflow:hidden;color:#172033;padding:10px}#staff{position:relative;min-height:120px;color:#172033}.preview-cursor{position:absolute;z-index:2;pointer-events:none;outline:2px solid #0891b2;background:#0891b212;box-sizing:border-box}#staff .at-surface{position:relative}#audio{width:100%}[hidden]{display:none!important}
 </style></head>
 <body><main>
 <h1>🥁 DrumScribeStudio — seções musicais</h1>
@@ -19,33 +20,92 @@
 <div id="editor"><label>De<input id="from" type="number" min="1" value="9"></label><label>Até<input id="to" type="number" min="1" value="16"></label><label>Seção<select id="type"></select></label><button id="apply">Aplicar</button><button id="export">Exportar marcações</button></div>
 <p>As sugestões são editáveis. A exportação JSON é separada da partitura; ainda não há integração com a biblioteca.</p>
 <div id="legend" aria-label="Navegar por seção"></div></section>
-<div id="grid"></div>
+<section class="panel">
+<label>Visualização <select id="view"><option value="staff">Partitura tradicional</option><option value="grid">Grade de bateria</option></select></label>
+<label>Compassos por linha <select id="layout"><option>2</option><option>4</option><option>1</option></select></label>
+<label>Zoom <select id="zoom"><option value="1">100%</option><option value="0.8">80%</option><option value="1.2">120%</option></select></label>
+<label>Áudio local da mesma música (opcional)<input id="audio-file" type="file" accept="audio/*"></label>
+<audio id="audio" controls preload="metadata"></audio>
+<label><input id="follow" type="checkbox" checked> Acompanhar compasso durante reprodução</label>
+<p id="staff-status" role="status"></p></section>
+<div id="staff-shell"><div id="staff"></div></div><div id="grid" hidden></div>
 </main>
-<script src="../../drum-grid.js"></script><script src="./sections.js"></script>
+<script src="../../vendor/alphatab/alphaTab.min.js"></script><script src="../../score-format.js"></script><script src="../../drum-grid.js"></script><script src="./sections.js"></script><script src="./staff-sections.js"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
 const {TYPES,mapSegments,editRange,annotateGrid}=DrumSections;
 let score=[], marks=[], rendered, timing={bpm:120,offset:.24,measures:32};
+let api=null, audioUrl=null, activeBar=-1, renderReady=false;
+const staff=$("staff"), audio=$("audio");
+function paintStaff(){
+ if(!renderReady)return;
+ const n=StaffSections.paint(staff,api,marks,$("enabled").checked);
+ $("staff-status").textContent=$("enabled").checked?n+" compassos coloridos":"Cores desativadas";
+ if(activeBar>=0)StaffSections.positionCursor(staff,api,activeBar);
+}
+function loadStaff(data){
+ if(api){api.destroy();api=null}
+ staff.replaceChildren();renderReady=false;activeBar=-1;
+ const current=new alphaTab.AlphaTabApi(staff,{
+ core:{engine:"svg",useWorker:false,fontDirectory:new URL("../../vendor/alphatab/font/",document.baseURI).href,logLevel:"warning"},
+ display:{layoutMode:alphaTab.LayoutMode.Page,staveProfile:alphaTab.StaveProfile.Score,scale:Number($("zoom").value),barsPerRow:Number($("layout").value)},
+ player:{enablePlayer:false}});
+ api=current;
+ current.error.on(e=>{if(api===current)$("staff-status").textContent="Falha ao renderizar: "+(e?.message||e)});
+ current.postRenderFinished.on(()=>{
+ if(api!==current)return;renderReady=true;
+ if(!staff.querySelector(".preview-cursor")){const cursor=document.createElement("div");cursor.className="preview-cursor";cursor.hidden=true;cursor.setAttribute("aria-hidden","true");staff.append(cursor)}
+ paintStaff();
+ });
+ current.load(formatGeneratedDrumScore(data));
+}
+function redraw(){
+ if(!api||$("view").value!=="staff")return;
+ renderReady=false;staff.querySelector(".section-overlay")?.remove();
+ api.settings.display.scale=Number($("zoom").value);
+ api.settings.display.barsPerRow=Number($("layout").value);
+ api.updateSettings();api.render();
+}
+function goTo(i,seek=true){
+ if(!marks[i])return;
+ if(seek&&audio.src){const t=timing.offset+i*240/timing.bpm;if(Number.isFinite(audio.duration))audio.currentTime=Math.min(t,audio.duration)}
+ activeBar=i;
+ if($("view").value==="grid")rendered.cards[i].card.scrollIntoView({block:"center",behavior:"smooth"});
+ else{
+ StaffSections.positionCursor(staff,api,i);
+ const target=staff.querySelector('[data-measure="'+(i+1)+'"]')||staff.querySelector(".preview-cursor");
+ target?.scrollIntoView({block:"center",behavior:"smooth"});
+ }
+}
+$("view").onchange=()=>{const isStaff=$("view").value==="staff";$("staff-shell").hidden=!isStaff;$("grid").hidden=isStaff;if(isStaff)redraw()};
+$("layout").onchange=redraw;$("zoom").onchange=redraw;
+$("audio-file").onchange=()=>{if(audioUrl)URL.revokeObjectURL(audioUrl);const f=$("audio-file").files[0];audioUrl=f?URL.createObjectURL(f):null;if(audioUrl)audio.src=audioUrl;else audio.removeAttribute("src");audio.load();activeBar=-1};
+audio.addEventListener("timeupdate",()=>{if(!marks.length)return;const i=Math.max(0,Math.min(marks.length-1,Math.floor((audio.currentTime-timing.offset)/(240/timing.bpm))));if(i===activeBar)return;if($("follow").checked)goTo(i,false);else{activeBar=i;StaffSections.positionCursor(staff,api,i)}});
+let resizeTimer;window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(redraw,180)});
+function demoXml(){
+ const measures=Array.from({length:32},(_,i)=>'<measure number="'+(i+1)+'">'+(i===0?'<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>percussion</sign></clef></attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>120</per-minute></metronome></direction-type><sound tempo="120"/></direction>':'')+Array.from({length:4},(_,j)=>'<note><unpitched><display-step>'+(j%2?'C':'F')+'</display-step><display-octave>'+(j%2?'5':'4')+'</display-octave></unpitched><duration>4</duration><instrument id="P1-I'+(j%2?'39':'37')+'"/><voice>1</voice><type>quarter</type><stem>down</stem></note>').join("")+'</measure>').join("");
+ return new TextEncoder().encode('<?xml version="1.0"?><score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Drums</part-name><score-instrument id="P1-I37"><instrument-name>Kick</instrument-name></score-instrument><score-instrument id="P1-I39"><instrument-name>Snare</instrument-name></score-instrument><midi-instrument id="P1-I37"><midi-channel>10</midi-channel><midi-unpitched>37</midi-unpitched></midi-instrument><midi-instrument id="P1-I39"><midi-channel>10</midi-channel><midi-unpitched>39</midi-unpitched></midi-instrument></score-part></part-list><part id="P1">'+measures+'</part></score-partwise>');
+}
 const original=[{start:0,end:15.99,label:"intro"},{start:15.99,end:31.98,label:"intro"},{start:31.98,end:47.99,label:"intro"},{start:47.99,end:63.99,label:"outro"},{start:63.99,end:64,label:"start"}];
 for(const [key,[name]] of Object.entries(TYPES)){const el=document.createElement("option");el.value=key;el.textContent=name;$("type").append(el)}
 $("type").value="verse";
 function refresh(){
- annotateGrid(rendered,marks,$("enabled").checked);
+ annotateGrid(rendered,marks,$("enabled").checked);paintStaff();
  $("legend").replaceChildren();
  for(const [key,[name,color]] of Object.entries(TYPES)){
    const i=marks.findIndex(m=>m.label===key);
    if(i<0)continue;
    const b=document.createElement("button");b.textContent=name;b.style.setProperty("--section-color",color);
-   b.onclick=()=>rendered.cards[i].card.scrollIntoView({block:"start",behavior:"smooth"});
+   b.onclick=()=>goTo(i);
    $("legend").append(b);
  }
  $("from").max=$("to").max=marks.length;
 }
 function show(bars,meta,segments){const next=mapSegments(segments,meta);score=bars;timing=meta;marks=next;rendered=renderDrumGrid($("grid"),score);refresh()}
 function sample(){
- const bars=Array.from({length:32},(_,i)=>({number:String(i+1),lyric:"",slots:Array.from({length:16},(_,s)=>{const m=new Map();if(s%2===0)m.set("Ch","x");if(s===0||s===8)m.set("Bu","o");if(s===4||s===12)m.set("Cx","o");return m})}));
- show(bars,{bpm:120,offset:.24,measures:32},original);
+ const data=demoXml(),bars=parseDrumGrid(data);
+ show(bars,{bpm:120,offset:.24,measures:32},original);loadStaff(data);
  $("status").textContent="Demonstração: 24 compassos classificados como introdução e 8 como finalização (resultado real do teste sintético).";
 }
 function fail(e){$("status").textContent=e.message||"Arquivo inválido"}
@@ -59,7 +119,7 @@ $("xml").onchange=async()=>{try{
  const xml=new DOMParser().parseFromString(new TextDecoder().decode(data),"application/xml");
  const bpm=Number(xml.querySelector("per-minute")?.textContent);
  const offset=Number([...xml.querySelectorAll("miscellaneous-field")].find(n=>n.getAttribute("name")==="drumscribe-audio-offset-seconds")?.textContent||0);
- show(bars,{bpm,offset,measures:bars.length},[]);
+ show(bars,{bpm,offset,measures:bars.length},[]);loadStaff(new Uint8Array(data));
  $("status").textContent="Partitura carregada. Importe um relatório da mesma música ou edite manualmente.";
  }catch(e){fail(e)}};
 $("json").onchange=async()=>{try{

@@ -1,0 +1,77 @@
+name: DrumScribe hybrid structure comparison
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/structure-hybrid.yml'
+      - 'experiments/structure/hybrid_pilot.py'
+      - 'experiments/structure/hybrid_rules.py'
+      - 'tests/test_hybrid_rules.py'
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONUNBUFFERED: '1'
+      PIP_NO_CACHE_DIR: '1'
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.13'
+      - name: Verify audio tools
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg libsndfile1
+          fi
+      - name: Install original pipeline
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-deps torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          printf 'torch==2.8.0+cpu\ntorchaudio==2.8.0+cpu\nnumpy==1.26.4\nlibrosa==0.11.0\n' > /tmp/pipeline-constraints.txt
+          python -m pip install -r requirements.txt -c /tmp/pipeline-constraints.txt
+          python -m pip check
+      - name: Install isolated structure research dependencies
+        run: |
+          python -m venv --system-site-packages "$RUNNER_TEMP/structure-venv"
+          "$RUNNER_TEMP/structure-venv/bin/python" -m pip install -c /tmp/pipeline-constraints.txt 'all-in-one-infer @ git+https://github.com/openmirlab/all-in-one-infer.git@c83bc00800fe5e6edf568ace427fd35587d7d567'
+          "$RUNNER_TEMP/structure-venv/bin/python" -m pip check
+          echo "DRUMSCRIBE_STRUCTURE_PYTHON=$RUNNER_TEMP/structure-venv/bin/python" >> "$GITHUB_ENV"
+      - name: Check deterministic fusion
+        run: python -m unittest discover -s tests -p test_hybrid_rules.py -v
+      - name: Download and verify identical research audio
+        run: PYTHONPATH=. python experiments/structure/hybrid_pilot.py prepare --root "$RUNNER_TEMP/hybrid"
+      - name: Generate All-in-One predictions using separated stems
+        run: PYTHONPATH=. python experiments/structure/hybrid_pilot.py allinone --root "$RUNNER_TEMP/hybrid"
+      - name: Install separate verified SongFormer environment
+        run: |
+          python -m venv "$RUNNER_TEMP/songformer-venv"
+          py="$RUNNER_TEMP/songformer-venv/bin/python"
+          "$py" -m pip install --upgrade pip
+          "$py" -m pip install torch==2.4.0+cpu torchaudio==2.4.0+cpu torchvision==0.19.0+cpu --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          printf 'torch==2.4.0+cpu\ntorchaudio==2.4.0+cpu\ntorchvision==0.19.0+cpu\n' > /tmp/songformer-constraints.txt
+          "$py" -m pip install -c /tmp/songformer-constraints.txt -r experiments/structure/songformer-requirements.txt
+          "$py" -m pip check
+          "$py" -c 'import torch, torchvision, torchaudio; from transformers import PreTrainedModel; assert torchvision.ops.nms(torch.tensor([[0.,0.,1.,1.]]),torch.tensor([1.]),.5).tolist()==[0]'
+          df -h .
+      - name: Generate SongFormer predictions after All-in-One exits
+        run: '"$RUNNER_TEMP/songformer-venv/bin/python" experiments/structure/hybrid_pilot.py songformer --root "$RUNNER_TEMP/hybrid"'
+      - name: Evaluate fixed fusion and both individual models
+        run: python experiments/structure/hybrid_pilot.py compare --root "$RUNNER_TEMP/hybrid"
+      - name: Save aggregate metrics only
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-hybrid-comparison
+          path: hybrid-results/report.json
+          retention-days: 3
+          if-no-files-found: error

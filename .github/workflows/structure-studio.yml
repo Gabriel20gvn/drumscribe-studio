@@ -4,7 +4,9 @@ on:
     branches: [test/actions-cpu-smoke]
     paths:
       - '.github/workflows/structure-studio.yml'
-      - 'experiments/structure/studio*.py'
+      - 'experiments/structure/studio_api.py'
+      - 'experiments/structure/studio_worker.py'
+      - 'experiments/structure/pipeline_sections.py'
       - 'experiments/structure/studio.js'
       - 'experiments/structure/serve_studio.py'
       - 'experiments/structure/library_api.py'
@@ -63,6 +65,11 @@ jobs:
           fi
       - name: Existing library API regression
         run: python -m unittest discover -s tests -p test_section_library.py -v
+      - name: Verify experimental Python and browser syntax
+        run: |
+          python -m py_compile experiments/structure/studio_api.py experiments/structure/studio_worker.py experiments/structure/serve_studio.py experiments/structure/pipeline_sections.py
+          node --check experiments/structure/studio.js
+          node --check tests/studio_browser.cjs
       - name: Verify actual isolated Python selection
         run: |
           python -m unittest discover -s tests -p test_studio_environment.py -v

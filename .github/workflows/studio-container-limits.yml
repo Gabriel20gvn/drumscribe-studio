@@ -162,6 +162,16 @@ jobs:
           actual=events_from_score(root,report["bpm"],offset)
           assert expected and actual
           metrics={"reference":"MDB Drums MusicDelta Gospel, CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, fixed tempo grid, no accuracy threshold; zero-reference classes not interpretable as recall."}
+          reference_bpm=metrics["reference_bpm_median"]
+          detected_bpm=metrics["detected_bpm"]
+          ratio=min((0.5,1.0,2.0),key=lambda r:abs(detected_bpm*r-reference_bpm))
+          metrics["tempo_octave_comparison"]={"factor":ratio,"adjusted_bpm":detected_bpm*ratio,"relative_error":abs(detected_bpm*ratio-reference_bpm)/reference_bpm}
+          metrics["tolerance_sensitivity"]={}
+          for tolerance in (.025,.05,.075,.1):
+              scores=compare(expected,actual,tolerance)
+              matched=sum(v["matched"] for v in scores.values())
+              metrics["tolerance_sensitivity"][str(tolerance)]={"matched":matched,"precision":matched/len(actual),"recall":matched/len(expected),"f1":2*matched/(len(actual)+len(expected)),"per_class":scores}
+          metrics["unmatched_tom_seconds"]=[t for piece,t in actual if piece=="tom"]
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
           print("GOSPEL_NOTE_METRICS",json.dumps(metrics))

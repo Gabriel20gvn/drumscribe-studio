@@ -1,0 +1,37 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {mapSegments,editRange,TYPES} = require("../experiments/structure/sections.js");
+const timing={bpm:120,offset:.24,measures:32};
+const segments=[{start:0,end:15.99,label:"intro"},{start:15.99,end:31.98,label:"intro"},{start:31.98,end:47.99,label:"intro"},{start:47.99,end:63.99,label:"outro"},{start:63.99,end:64,label:"start"}];
+test("real synthetic report maps to 24 intro and 8 outro bars without merging segment identities",()=>{
+ const bars=mapSegments(segments,timing);
+ assert.equal(bars.length,32);
+ assert.equal(bars.filter(b=>b.label==="intro").length,24);
+ assert.equal(bars.filter(b=>b.label==="outro").length,8);
+ assert.deepEqual([bars[0].segmentId,bars[8].segmentId,bars[16].segmentId,bars[24].segmentId],[1,2,3,4]);
+});
+test("manual corrections preserve original suggestions and measure numbers",()=>{
+ const bars=mapSegments(segments,timing);
+ const edited=editRange(bars,9,16,"verse");
+ assert.equal(bars[8].label,"intro");
+ assert.equal(edited[8].label,"verse");
+ assert.equal(edited[15].source,"manual");
+ assert.deepEqual(edited[16],bars[16]);
+ assert.deepEqual(edited.map(b=>b.measure),bars.map(b=>b.measure));
+ assert.throws(()=>editRange(bars,0,4,"chorus"));
+ assert.throws(()=>editRange(bars,1,33,"chorus"));
+ assert.throws(()=>editRange(bars,1,4,"constructor"));
+});
+test("nonzero audio offset, unknown gaps, pre-chorus normalization, tie goes to earlier segment",()=>{
+ const bars=mapSegments([{start:.24,end:1.24,label:"pre-chorus"},{start:1.24,end:2.24,label:"chorus"}],{bpm:120,offset:.24,measures:2});
+ assert.equal(bars[0].label,"prechorus");
+ assert.equal(bars[1].label,"unknown");
+ assert.equal(mapSegments([{start:0,end:1,label:"constructor"}],{bpm:120,measures:1})[0].label,"unknown");
+ assert.equal(Object.keys(TYPES).length,10);
+});
+test("reject invalid and overlapping timings",()=>{
+ assert.throws(()=>mapSegments(segments,{...timing,bpm:0}));
+ assert.throws(()=>mapSegments([{start:0,end:2},{start:1,end:3}],timing));
+ assert.throws(()=>mapSegments([{start:0,end:NaN}],timing));
+ assert.throws(()=>mapSegments(segments,{...timing,measures:10001}));
+});

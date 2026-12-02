@@ -108,3 +108,5 @@ jobs:
           path: studio-results/
           retention-days: 3
           if-no-files-found: warn
+
+# Trigger 5 GiB validation

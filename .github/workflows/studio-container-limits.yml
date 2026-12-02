@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 45
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '5' }}
-      DRUMSCRIBE_LAZY_MODELS: ${{ github.event_name == 'workflow_dispatch' && inputs.lazy_models && '1' || '0' }}
+      DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:

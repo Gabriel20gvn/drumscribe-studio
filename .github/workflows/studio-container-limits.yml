@@ -119,6 +119,7 @@ jobs:
           docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-generation.json
           docker exec drumscribe-studio-ci python -m pip freeze > studio-results/pipeline-dependencies.txt
           docker exec drumscribe-studio-ci /opt/structure-venv/bin/python -m pip freeze > studio-results/structure-dependencies.txt
+          docker exec drumscribe-studio-ci python -c 'from pathlib import Path; p=list(Path("/data").rglob("research_raw_drum_events.json")); assert len(p)==1,p; print(p[0].read_text())' > studio-results/raw-drum-events.json
           docker logs drumscribe-studio-ci > studio-results/server-first.log 2>&1
           docker inspect --format '{{.State.OOMKilled}}' drumscribe-studio-ci | grep -x false
           docker rm -f drumscribe-studio-ci
@@ -190,6 +191,14 @@ jobs:
                   matched=sum(v["matched"] for v in scores.values())
                   metrics["reference_grid_diagnostic"].append({"bpm":candidate,"phase_seconds":phase,"matched":matched,"f1":2*matched/(len(actual)+len(expected))})
           metrics["reference_grid_warning"]="Reference-assisted timing diagnostic only; not an independent accuracy result or production change."
+          raw=json.loads(Path("studio-results/raw-drum-events.json").read_text())
+          raw_events=[(piece,float(t)) for piece,times in raw.items() for t in times]
+          assert raw_events
+          metrics["raw_adtof_comparison"]={}
+          for tolerance in (.025,.05,.075,.1):
+              scores=compare(expected,raw_events,tolerance)
+              matched=sum(v["matched"] for v in scores.values())
+              metrics["raw_adtof_comparison"][str(tolerance)]={"detected":len(raw_events),"matched":matched,"f1":2*matched/(len(raw_events)+len(expected)),"per_class":scores}
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
           print("FUSIONJAZZ_NOTE_METRICS",json.dumps(metrics))

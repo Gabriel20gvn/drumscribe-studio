@@ -23,7 +23,21 @@ def main():
         audio_seconds=source.getnframes()/source.getframerate()
     total_started=time.monotonic()
     progress("Carregando modelos")
-    models=load_models("cpu")
+    if os.environ.get("DRUMSCRIBE_LAZY_MODELS") == "1":
+        from probe_models import get_model, create_frame_rnn_model, calculate_n_bins, load_pytorch_weights, get_default_weights_path, whisper
+        class SequentialModels:
+            def __getitem__(self, index):
+                gc.collect()
+                if index == 0:
+                    return get_model("htdemucs").eval().to("cpu")
+                if index == 1:
+                    return load_pytorch_weights(create_frame_rnn_model(calculate_n_bins()), get_default_weights_path(), strict=True).eval().to("cpu")
+                if index == 2:
+                    return whisper.load_model("small", device="cpu").eval().to("cpu")
+                raise IndexError(index)
+        models=SequentialModels()
+    else:
+        models=load_models("cpu")
     load_seconds=time.monotonic()-total_started
     pipeline_started=time.monotonic()
     result=process_full_pipeline(url="",job_dir=str(job),uploaded_media_path=str(job/"upload.wav"),

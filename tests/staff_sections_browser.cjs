@@ -1,0 +1,66 @@
+// Real Chromium test of the isolated AlphaTab preview; no user audio.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+(async()=>{
+ const browser=await chromium.launch({headless:true,args:["--no-sandbox"],...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
+ const page=await browser.newPage({viewport:{width:390,height:844}});
+ const errors=[];
+ page.on("pageerror",e=>errors.push(e.message));
+ try{
+  await page.goto("http://127.0.0.1:8765/experiments/structure/",{waitUntil:"domcontentloaded"});
+  const ready=()=>page.waitForFunction(()=>document.querySelectorAll("#staff .staff-section").length===32 && document.querySelector("#staff svg"),{},{timeout:30000});
+  await ready();
+  assert.equal(await page.locator('#staff .staff-section[data-section="intro"]').count(),24);
+  assert.equal(await page.locator('#staff .staff-section[data-section="outro"]').count(),8);
+  const geometry=()=>page.locator("#staff .staff-section").evaluateAll(nodes=>nodes.map(n=>({x:n.offsetLeft,y:n.offsetTop,w:n.offsetWidth,h:n.offsetHeight})));
+  const before=await geometry();
+  assert.ok(before.every(b=>b.w>0&&b.h>0));
+  const originalNotes=await page.locator("#staff .at-surface").innerHTML();
+  await page.locator("#apply").click();
+  assert.equal(await page.locator('#staff .staff-section[data-section="verse"]').count(),8);
+  assert.equal(await page.locator("#staff .at-surface").innerHTML(),originalNotes,"Overlay must not change rendered notes");
+  await page.locator("#enabled").uncheck();
+  assert.equal(await page.locator("#staff .staff-section").count(),0);
+  await page.locator("#enabled").check();
+  await ready();
+  await page.locator("#layout").selectOption("4");
+  await ready();
+  assert.notDeepEqual(await geometry(),before,"Layout must update overlay geometry");
+  const layout=await geometry();
+  await page.locator("#zoom").selectOption("1.2");
+  await ready();
+  assert.notDeepEqual(await geometry(),layout,"Zoom must update overlay geometry");
+  await page.setViewportSize({width:900,height:850});
+  await page.waitForTimeout(500);
+  await ready();
+  assert.ok((await geometry()).every(b=>b.w>0&&b.h>0));
+  await page.locator("#view").selectOption("grid");
+  assert.equal(await page.locator("#grid .section-colored").count(),32);
+  await page.locator("#view").selectOption("staff");
+  await ready();
+  // A silent, generated WAV verifies navigation without external music.
+  const sampleRate=8000, duration=65, samples=sampleRate*duration;
+  const wav=Buffer.alloc(44+samples*2);
+  wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(sampleRate,24);wav.writeUInt32LE(sampleRate*2,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
+  wav.write("data",36);wav.writeUInt32LE(samples*2,40);
+  await page.locator("#audio-file").setInputFiles({name:"synthetic-silence.wav",mimeType:"audio/wav",buffer:wav});
+  await page.waitForFunction(()=>Number.isFinite(document.getElementById("audio").duration));
+  await page.locator("#legend").getByRole("button",{name:"Verso",exact:true}).click();
+  await page.waitForFunction(()=>Math.abs(document.getElementById("audio").currentTime-16.24)<.1);
+  assert.equal(await page.locator("#staff .preview-cursor").isVisible(),true);
+  await page.locator("#audio").evaluate(a=>{a.currentTime=48.24});
+  await page.waitForFunction(()=>{
+   const c=document.querySelector("#staff .preview-cursor"), b=document.querySelector('#staff .staff-section[data-measure="25"]');
+   return c&&b&&Math.abs(c.offsetTop-b.offsetTop)<2&&Math.abs(c.offsetLeft-b.offsetLeft)<2;
+  });
+  assert.deepEqual(errors,[]);
+  fs.mkdirSync("section-browser-results",{recursive:true});
+  await page.screenshot({path:"section-browser-results/preview.png",fullPage:false});
+  fs.writeFileSync("section-browser-results/report.json",JSON.stringify({status:"passed",measures:32,manual_edit:8,original_notes_unchanged:true,toggle:true,layout:true,zoom:true,resize:true,grid_switch:true,audio_seek:true,cursor:true,limitations:"Isolated preview, generated silence for seek; not the production player, real music, or Safari."},null,2));
+  console.log("Browser checks passed: AlphaTab overlays, edit, toggle, layout, zoom, resize, grid, audio seek and cursor.");
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

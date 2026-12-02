@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 45
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '5' }}
+      DRUMSCRIBE_BOUNDED_AUDIO: '1'
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +69,7 @@ jobs:
           start() {
             docker run -d --name drumscribe-studio-ci --init --memory="${STUDIO_MEMORY_GIB}g" --memory-swap="${STUDIO_MEMORY_GIB}g" --cpus=2 --pids-limit=1024 --cap-drop ALL --security-opt no-new-privileges \
               -p 127.0.0.1:8765:8765 -v drumscribe-ci-data:/data -v drumscribe-ci-cache:/home/drumscribe/.cache \
-              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE -e DRUMSCRIBE_LAZY_MODELS drumscribe-studio-ci
+              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE -e DRUMSCRIBE_LAZY_MODELS -e DRUMSCRIBE_BOUNDED_AUDIO drumscribe-studio-ci
             for i in $(seq 1 60); do
               if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then return 0; fi
               sleep 1

@@ -1,0 +1,102 @@
+name: DrumScribe research container 6 GiB validation
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/studio-container-limits.yml'
+      - 'Dockerfile.studio-research'
+      - 'Dockerfile.studio-research.dockerignore'
+      - 'tests/studio_cgroup.py'
+      - 'tests/test_studio_failures.py'
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build isolated CPU research image
+        run: docker build -f Dockerfile.studio-research -t drumscribe-studio-ci .
+      - name: Prepare synthetic fixture and browser
+        run: |
+          python -m pip install numpy==1.26.4 soundfile==0.13.1 fastapi==0.115.12
+          python -m unittest discover -s tests -p test_studio_failures.py -v
+          python -c 'import hashlib; from benchmark_pipeline import fixture; p="fixture.wav"; fixture(p); assert hashlib.sha256(open(p,"rb").read()).hexdigest()=="cfcd6e99cd802d0a0426c9234c921a6e5b6b93eae6b77a4cabc93d83230fb889"'
+          npm install --no-save --ignore-scripts --no-package-lock playwright@1.56.1
+          if command -v google-chrome >/dev/null; then
+            echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            npx playwright install chromium
+          fi
+      - name: Generate in restricted container and recreate with persistent volumes
+        run: |
+          export DRUMSCRIBE_USER=ci-user
+          export DRUMSCRIBE_PASSWORD="$(python -c 'import secrets;print(secrets.token_hex(24))')"
+          echo "::add-mask::$DRUMSCRIBE_PASSWORD"
+          export DRUMSCRIBE_ORIGIN=http://127.0.0.1:8765
+          export DRUMSCRIBE_RESEARCH_ONLY=1
+          export DRUMSCRIBE_STUDIO_MODE=split
+          export STUDIO_EXPECT_FULL=1
+          export STUDIO_FIXTURE="$PWD/fixture.wav"
+          mkdir -p studio-results
+          docker volume create drumscribe-ci-data
+          docker volume create drumscribe-ci-cache
+          start() {
+            docker run -d --name drumscribe-studio-ci --init --memory=6g --memory-swap=6g --cpus=2 --pids-limit=1024 --cap-drop ALL --security-opt no-new-privileges \
+              -p 127.0.0.1:8765:8765 -v drumscribe-ci-data:/data -v drumscribe-ci-cache:/home/drumscribe/.cache \
+              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE drumscribe-studio-ci
+            for i in $(seq 1 60); do
+              if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then return 0; fi
+              sleep 1
+            done
+            return 1
+          }
+          start
+          docker exec drumscribe-studio-ci id
+          test "$(docker exec drumscribe-studio-ci id -u)" = 10001
+          docker exec -i drumscribe-studio-ci python - < tests/studio_cgroup.py
+          timeout 1320 node tests/studio_browser.cjs
+          docker exec -i drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-generation.json
+          docker exec drumscribe-studio-ci python -m pip freeze > studio-results/pipeline-dependencies.txt
+          docker exec drumscribe-studio-ci /opt/structure-venv/bin/python -m pip freeze > studio-results/structure-dependencies.txt
+          docker logs drumscribe-studio-ci > studio-results/server-first.log 2>&1
+          docker inspect --format '{{.State.OOMKilled}}' drumscribe-studio-ci | grep -x false
+          docker rm -f drumscribe-studio-ci
+          start
+          timeout 180 node tests/studio_restart.cjs
+          docker exec -i drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-recreated.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("studio-results/report.json")
+          report=json.loads(p.read_text())
+          report["container_recreated_with_persistent_volume"]=True
+          report["cgroup"]=json.loads(Path("studio-results/cgroup-generation.json").read_text())
+          p.write_text(json.dumps(report,indent=2))
+          print("Restricted container report",json.dumps(report))
+          PY
+      - name: Container diagnostics
+        if: always()
+        run: |
+          mkdir -p studio-results
+          docker logs drumscribe-studio-ci > studio-results/server-final.log 2>&1 || true
+          docker inspect --format '{{json .State}}' drumscribe-studio-ci || true
+          docker rm -f drumscribe-studio-ci || true
+          docker volume rm drumscribe-ci-data drumscribe-ci-cache || true
+      - name: Save synthetic diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-studio-6gib
+          path: studio-results/
+          retention-days: 3
+          if-no-files-found: warn

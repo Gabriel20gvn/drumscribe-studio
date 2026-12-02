@@ -1,0 +1,27 @@
+# Local noncommercial research candidate. Never expose this port to the internet.
+FROM python:3.10-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+    HOME=/home/drumscribe DRUMSCRIBE_STRUCTURE_PYTHON=/opt/structure-venv/bin/python \
+    DRUMSCRIBE_EXPERIMENT_ROOT=/data/studio DRUMSCRIBE_STUDIO_MODE=split
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfile1 git ca-certificates build-essential \
+    && rm -rf /var/lib/apt/lists/* && useradd -m -u 10001 drumscribe
+WORKDIR /app
+COPY requirements.txt .
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir --no-deps torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu \
+    && printf 'torch==2.8.0+cpu\ntorchaudio==2.8.0+cpu\nnumpy==1.26.4\nlibrosa==0.11.0\n' > /tmp/pipeline-constraints.txt \
+    && python -m pip install --no-cache-dir -r requirements.txt -c /tmp/pipeline-constraints.txt \
+    && python -m pip check \
+    && python -m venv --system-site-packages /opt/structure-venv \
+    && /opt/structure-venv/bin/python -m pip install --no-cache-dir -c /tmp/pipeline-constraints.txt 'all-in-one-infer @ git+https://github.com/openmirlab/all-in-one-infer.git@c83bc00800fe5e6edf568ace427fd35587d7d567' \
+    && /opt/structure-venv/bin/python -m pip check \
+    && /opt/structure-venv/bin/python -c 'import sys,allin1_infer; assert sys.prefix != sys.base_prefix' \
+    && rm /tmp/pipeline-constraints.txt
+COPY --chown=drumscribe:drumscribe processor.py drum_timing.py score-format.js drum-grid.js ./
+COPY --chown=drumscribe:drumscribe experiments/zerogpu/probe_models.py experiments/zerogpu/probe_models.py
+COPY --chown=drumscribe:drumscribe experiments/structure/analyze_stems.py experiments/structure/pipeline_sections.py experiments/structure/library_api.py experiments/structure/library_store.py experiments/structure/serve_studio.py experiments/structure/studio_api.py experiments/structure/studio_coordinator.py experiments/structure/studio_memory.py experiments/structure/studio_worker.py experiments/structure/index.html experiments/structure/sections.js experiments/structure/staff-sections.js experiments/structure/studio.js experiments/structure/
+COPY --chown=drumscribe:drumscribe vendor/alphatab/ vendor/alphatab/
+RUN mkdir -p /data /home/drumscribe/.cache && chown -R drumscribe:drumscribe /data /home/drumscribe
+USER drumscribe
+EXPOSE 8765
+CMD ["python","-m","uvicorn","experiments.structure.serve_studio:app","--host","0.0.0.0","--port","8765","--workers","1"]

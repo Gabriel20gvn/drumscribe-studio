@@ -1,0 +1,27 @@
+# Deny all except the required source and bundled renderer. No library, audio or secrets.
+**
+!requirements.txt
+!processor.py
+!drum_timing.py
+!score-format.js
+!drum-grid.js
+!experiments/
+!experiments/structure/
+!experiments/structure/analyze_stems.py
+!experiments/structure/pipeline_sections.py
+!experiments/structure/library_api.py
+!experiments/structure/library_store.py
+!experiments/structure/serve_studio.py
+!experiments/structure/studio_api.py
+!experiments/structure/studio_coordinator.py
+!experiments/structure/studio_memory.py
+!experiments/structure/studio_worker.py
+!experiments/structure/index.html
+!experiments/structure/sections.js
+!experiments/structure/staff-sections.js
+!experiments/structure/studio.js
+!experiments/zerogpu/
+!experiments/zerogpu/probe_models.py
+!vendor/
+!vendor/alphatab/
+!vendor/alphatab/**

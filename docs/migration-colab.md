@@ -64,3 +64,8 @@ Decisão: usar split como candidato local de pesquisa; não alterar main, Colab,
 - [ ] Após migração aprovada, tratar problemas musicais registrados e validar com gravações reais anotadas.
 
 GitHub Actions é exclusivamente ambiente de testes. Nenhuma hospedagem remota foi contratada nem implantada nesta etapa.
+
+### Candidato restrito de 6 GiB (teste em preparação)
+A [regressão integrada](https://github.com/Gabriel20gvn/drumscribe-studio/actions/runs/46935452631) passou: segunda comparação reduziu RSS amostrado em 33,09%, com aumento de tempo de 14,09%, mesmas métricas de bateria, 150 compassos, 120 BPM e restauração após reinício. A melhora é de memória, não uma promessa de velocidade.
+
+Dockerfile.studio-research usa CPU torch 2.8, worker isolado, usuário sem privilégios, contexto de build permitido por lista e persistência separada em /data. Workflow studio-container-limits.yml testa com 6 GiB, zero swap, 2 vCPU, navegador autenticado e recriação do contêiner com volumes. Registra memory.peak e memory.events de cgroup v2, incluindo cache de arquivos; navegador fica fora do contêiner. Registra também versões efetivamente instaladas, pois nem todas as dependências transitivas estão travadas. Usa áudio sintético, não músicas da biblioteca. Inclui teste unitário de falha simulada do worker e nova tentativa. O acesso permanece restrito à máquina local, sem exposição externa, sem publicação de imagem, sem tokens, sem substituir Colab. Licença do All-in-One e hospedagem remota continuam pendentes; teste não equivale a aprovação comercial nem de produção.

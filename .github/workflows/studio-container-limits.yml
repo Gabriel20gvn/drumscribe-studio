@@ -200,6 +200,20 @@ jobs:
               scores=compare(expected,raw_events,tolerance)
               matched=sum(v["matched"] for v in scores.values())
               metrics["raw_adtof_comparison"][str(tolerance)]={"detected":len(raw_events),"matched":matched,"f1":2*matched/(len(raw_events)+len(expected)),"per_class":scores}
+          # Compare fixed grids on the same raw detections, without reference-derived parameters.
+          metrics["quantization_candidates"]={}
+          beat=60.0/report["bpm"]
+          for subdivisions in (4,6,8,12):
+              step=beat/subdivisions
+              quantized=sorted({(piece,round((t-offset)/step)) for piece,t in raw_events if t>=offset-.05 and round((t-offset)/step)>=0})
+              candidate=[(piece,offset+index*step) for piece,index in quantized]
+              entry={"detected":len(candidate),"step_ms":step*1000,"metrics":{}}
+              for tolerance in (.025,.05,.075,.1):
+                  scores=compare(expected,candidate,tolerance)
+                  matched=sum(v["matched"] for v in scores.values())
+                  entry["metrics"][str(tolerance)]={"matched":matched,"f1":2*matched/(len(candidate)+len(expected)),"per_class":scores}
+              metrics["quantization_candidates"][str(subdivisions)]=entry
+          metrics["quantization_warning"]="Offline fixed-grid simulation using detected BPM and origin; not actual MusicXML, MIDI, tuplet engraving or playback validation."
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
           print("FUSIONJAZZ_NOTE_METRICS",json.dumps(metrics))

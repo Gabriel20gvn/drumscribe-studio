@@ -92,6 +92,8 @@ class Studio:
             env={k:v for k,v in os.environ.items() if k in {"PATH","HOME","USERPROFILE","SYSTEMROOT","TMPDIR","TEMP","TMP","VIRTUAL_ENV","LD_LIBRARY_PATH","XDG_CACHE_HOME","HF_HOME","TORCH_HOME","LANG","LC_ALL"}}
             env.update(PYTHONPATH=str(REPO),CUDA_VISIBLE_DEVICES="",OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",
                        DRUMSCRIBE_STRUCTURE_PYTHON=self.worker_python,HF_HUB_DISABLE_TELEMETRY="1")
+            if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY")=="1":
+                env["DRUMSCRIBE_RESEARCH_ONLY"]="1"
             module="experiments.structure.studio_coordinator" if self.mode=="split" else "experiments.structure.studio_worker"
             with MemorySample(os.getpid()) as memory, subprocess.Popen([sys.executable,"-m",module,str(job)],
                     cwd=REPO,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:
@@ -110,6 +112,13 @@ class Studio:
             require((job/r["musicxml"]).stat().st_size<=MAX_XML,"Score too large")
             with zipfile.ZipFile(job/r["zip"]) as z:require(z.testzip() is None,"ZIP invalid")
             require((job/r["midi"]).read_bytes()[:4]==b"MThd","Invalid MIDI")
+            if env.get("DRUMSCRIBE_RESEARCH_ONLY")=="1":
+                raw_events=job/"research_raw_drum_events.json"
+                require(raw_events.is_file() and raw_events.stat().st_size<=1024*1024,"Missing or oversized research events")
+                diagnostic=self.root/"research_raw_drum_events.json"
+                temp=self.root/"research_raw_drum_events.tmp"
+                shutil.copyfile(raw_events,temp)
+                temp.replace(diagnostic)
             staged=job/"publish";staged.mkdir()
             for name in names:shutil.copyfile(job/name,staged/name)
             meta={"id":item,"title":title,"musicxml":r["musicxml"],"midi":r["midi"],"zip":r["zip"],

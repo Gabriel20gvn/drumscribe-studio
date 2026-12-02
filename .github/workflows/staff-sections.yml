@@ -1,0 +1,48 @@
+name: DrumScribe AlphaTab section colors browser test
+on:
+  push:
+    branches: [test/actions-cpu-smoke]
+    paths:
+      - '.github/workflows/staff-sections.yml'
+      - 'experiments/structure/index.html'
+      - 'experiments/structure/staff-sections.js'
+      - 'experiments/structure/sections.js'
+      - 'tests/staff_sections_browser.cjs'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install browser test client
+        run: |
+          npm install --no-save --ignore-scripts --no-package-lock playwright@1.56.1
+          if command -v google-chrome >/dev/null; then
+            echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            npx playwright install chromium
+          fi
+      - name: Test preview in browser
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 > /tmp/section-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8765/experiments/structure/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          timeout 180 node tests/staff_sections_browser.cjs
+      - name: Save screenshot and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: drumscribe-section-browser
+          path: section-browser-results/
+          retention-days: 3
+          if-no-files-found: error

@@ -3,7 +3,7 @@
  "use strict";
  let resultId=null,busy=false,poll=null,maxBytes=0;
  const panel=$("studio-panel"),status=$("studio-status");
- try{const r=await (await privateFetch("/api/studio")).json();if(!r.experimental||!Number.isSafeInteger(r.max_bytes)||r.max_bytes<=0)return;maxBytes=r.max_bytes;panel.hidden=false}catch(e){return}
+ try{const r=await (await privateFetch("/api/studio")).json();if(!r.experimental||!Number.isSafeInteger(r.max_bytes)||r.max_bytes<=0)return;maxBytes=r.max_bytes;panel.hidden=false;$("nav-generate").hidden=false}catch(e){return}
  function display(s){
   busy=s.status==="running";$("studio-generate").disabled=busy;
   if(busy){status.textContent=s.phase||"Processando";$("studio-open").disabled=true;}

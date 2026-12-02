@@ -18,3 +18,6 @@ Abra http://127.0.0.1:8765/experiments/structure/ com as credenciais que configu
 
 ## Otimização experimental de memória
 O modo padrão split encerra o processo Demucs/ADTOF/Whisper antes de iniciar o All-in-One, sem recalcular stems nem modificar a partitura. O modo combined é mantido exclusivamente para comparação de desenvolvimento. O CI executa ambos no mesmo runner e áudio sintético, compara BPM, compassos, F1 por instrumento, tempo e RSS simultâneo amostrado a cada 250 ms da árvore do servidor. RSS agregado pode contar páginas compartilhadas mais de uma vez e perder picos entre amostras; não é consumo físico exato. A comparação é de uma execução por modo, sem controlar completamente caches e variação aleatória. Não há promessa de melhoria antes da medição.
+
+## Interface do laboratório
+Painel responsivo, resumo de BPM e compassos, linha de seções consecutivas navegável, salto para compasso e atalhos de biblioteca/edição. O editor e a partitura continuam usando os mesmos metadados e formatos; a faixa de seções acompanha a paleta e o controle de visibilidade. As sugestões continuam revisáveis. Não é uma alteração da página oficial.

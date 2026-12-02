@@ -6,36 +6,46 @@
 *{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#101827;color:#f1f5f9;margin:0;padding:20px}main{max-width:980px;margin:auto}h1{font-size:1.6rem}p{color:#b8c5d6;line-height:1.5}.panel{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px;margin:14px 0}label{display:block;margin:8px 0}button,input,select{font:inherit;padding:9px;border:1px solid #64748b;border-radius:7px;background:#0f172a;color:#fff;max-width:100%}button{cursor:pointer;background:#2563eb;border-color:#2563eb}button:focus-visible{outline:3px solid #fde047}#editor{display:flex;gap:10px;flex-wrap:wrap;align-items:end}#editor input{width:85px}#legend{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}#legend button{font-size:.85rem;background:#1e293b;border-left:6px solid var(--section-color)}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}.drum-grid-card{background:#fff;color:#172033;border:2px solid #cbd5e1;border-radius:8px;overflow:hidden;scroll-margin-top:15px}.drum-grid-heading{padding:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.drum-grid-heading span{font-size:.8rem}.section-colored{border-color:var(--section-color);border-left-width:7px}.section-colored .drum-grid-heading{background:color-mix(in srgb,var(--section-color) 13%,white)}.structure-label{font-weight:700;color:var(--section-color);margin-left:auto}.drum-grid-svg{width:100%;display:block}.grid-beat{fill:#f8fafc}.grid-beat-alt{fill:#edf2f7}.grid-beat-line,.grid-lane-line{stroke:#cbd5e1;stroke-width:.7}.grid-label rect{fill:#e2e8f0}.grid-label text,.grid-count,.grid-hit{font-family:system-ui;fill:#172033;text-anchor:middle;dominant-baseline:middle;font-size:12px}.grid-hit{font-weight:bold}.grid-playhead{display:none}.grid-main-count{font-weight:bold}.grid-ghost{font-size:10px}.status{min-height:1.5em}input[type=checkbox]{width:auto}input[type=file]{width:100%}
 #staff-shell{background:#fff;border-radius:8px;overflow:hidden;color:#172033;padding:10px}#staff{position:relative;min-height:120px;color:#172033}.preview-cursor{position:absolute;z-index:2;pointer-events:none;outline:2px solid #0891b2;background:#0891b212;box-sizing:border-box}#staff .at-surface{position:relative}#audio{width:100%}[hidden]{display:none!important}
 #palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}#palette label{display:flex;align-items:center;gap:8px}#palette input{padding:2px;width:36px;height:30px}#save-state{min-height:1.5em}
+
+/* Responsive studio layout; original music rendering remains on a white sheet. */
+:root{color-scheme:dark;--ink:#e9eff7;--muted:#a1afc4;--line:#29364a;--panel:#141f30;--accent:#64d9cc}
+body{background:#0a101b;color:var(--ink);padding:0;font-size:14px}main{max-width:1480px;padding:24px clamp(12px,3vw,40px) 56px}
+.studio-head{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:0 0 18px;margin-bottom:18px}.brand{display:flex;align-items:center;gap:12px;min-width:0}.brand-mark{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:11px;background:#1c716d;color:#fff;font-size:20px;font-weight:800}.eyebrow{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:700}.studio-head h1{font-size:clamp(17px,2.1vw,24px);line-height:1.2;margin:3px 0;letter-spacing:-.04em}.lab-tag{border:1px solid #3a5865;color:#bbdfde;border-radius:20px;padding:6px 10px;font-size:11px;white-space:nowrap}.intro-copy{margin:0 0 15px;font-size:13px}.studio-nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}.studio-nav a{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;background:#152233;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none;font-weight:600}.studio-nav a:hover{border-color:var(--accent)}.workspace{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:18px;align-items:start}.controls,.score-workspace{min-width:0}.panel{background:var(--panel);border-color:var(--line);padding:16px;margin:0 0 14px;border-radius:12px}.panel strong{font-size:14px;letter-spacing:-.01em}.panel p{font-size:12px;color:var(--muted);margin:10px 0;overflow-wrap:anywhere}.panel label{font-size:12px;color:#d1dbea}.panel label input:not([type=checkbox]):not([type=color]),.panel label select{display:block;margin-top:5px;width:100%}button,input,select{min-height:39px;border-color:#3e4d64;background:#0d1624;border-radius:8px;font-size:13px}button{background:#22364d;border-color:#354b65;font-weight:600}button:hover:not(:disabled){border-color:#7b9abb}button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,a:focus-visible{outline:3px solid #f5d878;outline-offset:2px}#studio-generate,#apply,#library-save{background:#64d9cc;color:#092422;border-color:#64d9cc}#studio-open,#library-open,#library-connect,#export,#sample,#save-sections,#reset-colors,#library-reload,#studio-audio{margin:4px 2px 4px 0}#editor{gap:6px}#editor input{width:66px!important}#editor label:last-of-type{flex:1;min-width:90px}#palette{gap:5px;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line);padding-top:10px}#palette label{font-size:11px;gap:5px;margin:3px 0}#palette input{min-height:26px;width:32px;height:26px}input[type=file]{padding:8px;font-size:12px}input[type=file]::file-selector-button{background:#293e56;color:#f1f5f9;border:0;padding:6px 8px;border-radius:5px;margin-right:6px}section[aria-label="Biblioteca privada experimental"]{border-top:1px solid var(--line);padding-top:14px;margin-top:12px}#legend{gap:5px}#legend button{background:#1c2b40;font-size:11px}#staff-shell{padding:12px;border-radius:12px;scroll-margin-top:12px}#grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}.score-summary{padding:16px 18px;margin-bottom:12px}.score-summary h2{margin:4px 0 12px;font-size:clamp(18px,2.2vw,24px);overflow-wrap:anywhere;letter-spacing:-.035em}.score-metrics{display:flex;gap:8px;flex-wrap:wrap}.score-metrics>div{flex:1 1 85px;min-width:0;background:#0d1624;border:1px solid var(--line);border-radius:8px;padding:9px 10px}.score-metrics span{display:block;color:var(--muted);font-size:10px}.score-metrics strong{font-size:21px;line-height:1.4;font-variant-numeric:tabular-nums}.timeline-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:16px 0 8px}.timeline-heading span{font-size:11px;color:var(--muted)}#section-timeline{display:flex;align-items:stretch;gap:3px;width:100%;overflow:auto;padding:3px 0 6px}#section-timeline button{min-width:32px;flex-basis:0;min-height:40px;padding:4px 6px;background:var(--block-color);color:#fff;border:1px solid #ffffff33;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}#section-timeline button[data-active="true"]{outline:2px solid #fff;outline-offset:-3px}#section-timeline button .section-length{display:block;font-size:9px;opacity:.9}#section-timeline button .section-name{display:block;overflow:hidden;text-overflow:ellipsis}.view-tools{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}.view-tools label{margin:0}.transport{margin-top:12px}audio{height:40px}#staff-status{margin-bottom:0}.music-nav{display:flex;gap:8px;align-items:center;margin-top:12px}.music-nav label{display:flex;align-items:center;gap:6px;margin:0}.music-nav input{width:72px!important;max-width:72px;margin:0!important}.music-nav button{white-space:nowrap}.media-links a{display:inline-flex;margin:6px 8px 0 0;padding:7px;border:1px solid var(--line);border-radius:6px;text-decoration:none}.status{min-height:1.2em}#save-state{min-height:1.2em}#studio-media{margin-top:12px}.section-hint{font-size:11px!important;margin:7px 0 0!important}
+@media(max-width:760px){main{padding:16px 12px 32px}.workspace{display:block}.studio-head{padding-bottom:13px}.brand{gap:8px}.brand-mark{width:34px;height:34px}.lab-tag{font-size:10px;padding:5px 7px}.studio-nav a{font-size:12px}.score-summary{padding:14px}.view-tools{grid-template-columns:1fr 1fr}.view-tools label:first-child{grid-column:1/-1}.panel{padding:14px}.score-workspace{scroll-margin-top:12px}#staff-shell{padding:6px}.music-nav{flex-wrap:wrap}}
+
 </style></head>
 <body><main>
-<h1>🥁 DrumScribeStudio — seções musicais</h1>
-<p>Experimento. Arquivos escolhidos localmente permanecem no navegador. Na biblioteca privada, apenas as marcações são enviadas ao servidor ao salvar; as partituras são lidas sem alteração.</p>
+<header class="studio-head"><div class="brand"><div class="brand-mark" aria-hidden="true">DS</div><div><div class="eyebrow">Laboratório musical</div><h1>DrumScribeStudio</h1></div></div><span class="lab-tag">Experimental</span></header>
+<p class="intro-copy">Gere, estude e organize partituras de bateria. Ambiente privado de pesquisa; suas partituras originais não são alteradas pelas marcações.</p>
+<nav class="studio-nav" aria-label="Atalhos do estúdio"><a href="#studio-panel" id="nav-generate" hidden>Nova partitura</a><a href="#library-panel">Biblioteca</a><a href="#edit-panel">Editar seções</a><a href="#score-workspace">Partitura ↓</a></nav>
+<div class="workspace"><aside class="controls">
 <section class="panel" id="studio-panel" hidden><strong>Gerar nova partitura · experimental</strong><p>Somente pesquisa local. WAV PCM16 de 8 segundos a 5 minutos, até 64 MiB. Sugestões de seções podem estar incorretas. Biblioteca separada, sem publicação na nuvem.</p><label>Título<input id="studio-title" maxlength="100" value="Música experimental"></label><label>Áudio WAV<input id="studio-file" type="file" accept=".wav,audio/wav"></label><button id="studio-generate">Gerar partitura e seções</button><button id="studio-open" disabled>Abrir resultado</button><p id="studio-status" role="status"></p><div id="studio-media" hidden><label>Faixa<select id="studio-track"><option value="drums.mp3">Bateria</option><option value="no_drums.mp3">Sem bateria</option><option value="vocals.mp3">Voz</option><option value="bass.mp3">Baixo</option><option value="other.mp3">Outros</option></select></label><button id="studio-audio">Carregar faixa</button> <a id="studio-midi" style="color:#93c5fd">MIDI</a> · <a id="studio-zip" style="color:#93c5fd">Kit ZIP</a></div></section>
-<section class="panel">
+<section class="panel" id="import-panel"><strong>Importar partitura</strong>
 <label>Partitura MusicXML (opcional)<input id="xml" type="file" accept=".musicxml,.xml"></label>
 <label>Relatório de estrutura JSON (opcional)<input id="json" type="file" accept=".json"></label>
 <button id="sample">Restaurar demonstração de 32 compassos</button>
 <label><input id="enabled" type="checkbox" checked> Exibir cores e nomes</label>
 <p id="status" role="status" class="status"></p>
 </section>
-<section class="panel"><strong>Corrigir classificação</strong>
+<section class="panel" id="edit-panel"><strong>Editar seções e cores</strong>
 <div id="editor"><label>De<input id="from" type="number" min="1" value="9"></label><label>Até<input id="to" type="number" min="1" value="16"></label><label>Seção<select id="type"></select></label><button id="apply">Aplicar</button><button id="export">Exportar marcações</button></div>
 <p>As sugestões são editáveis. Salve as marcações por partitura neste navegador ou exporte um JSON para backup. A biblioteca oficial e a sincronização na nuvem ainda não foram alteradas.</p>
 <div id="palette"></div>
 <button id="reset-colors">Restaurar cores padrão</button>
 <button id="save-sections" disabled>Salvar nesta partitura</button>
 <p id="save-state" role="status"></p>
-<section aria-label="Biblioteca privada experimental"><strong>Biblioteca privada</strong><p>Conecte somente ao servidor autenticado desta página. Carregar uma música substitui a visualização atual; faça backup das alterações antes de trocar.</p><button id="library-connect">Consultar biblioteca</button><label>Música<select id="library-item" disabled></select></label><button id="library-open" disabled>Abrir música</button><button id="library-save" disabled>Salvar no servidor</button><button id="library-reload" disabled>Recarregar marcações do servidor</button><p id="library-status" role="status"></p></section>
-<div id="legend" aria-label="Navegar por seção"></div></section>
-<section class="panel">
+<section id="library-panel" aria-label="Biblioteca privada experimental"><strong>Biblioteca privada</strong><p>Conecte somente ao servidor autenticado desta página. Carregar uma música substitui a visualização atual; faça backup das alterações antes de trocar.</p><button id="library-connect">Consultar biblioteca</button><label>Música<select id="library-item" disabled></select></label><button id="library-open" disabled>Abrir música</button><button id="library-save" disabled>Salvar no servidor</button><button id="library-reload" disabled>Recarregar marcações do servidor</button><p id="library-status" role="status"></p></section>
+<div id="legend" aria-label="Navegar por seção"></div></section></aside>
+<div class="score-workspace" id="score-workspace"><section class="panel score-summary" aria-label="Resumo da partitura"><div class="eyebrow">Partitura atual</div><h2 id="score-title">Demonstração</h2><div class="score-metrics"><div><span>Andamento</span><strong id="score-bpm">—</strong> <small>BPM</small></div><div><span>Compassos</span><strong id="score-bars">—</strong></div><div><span>Compasso atual</span><strong id="score-current">1</strong></div></div><div id="timeline-region"><div class="timeline-heading"><strong>Estrutura da música</strong><span>Toque para navegar</span></div><div id="section-timeline" aria-label="Seções consecutivas da partitura"></div><p class="section-hint">Sugestões automáticas revisáveis; cada bloco corresponde a um intervalo de compassos.</p></div><div class="music-nav"><label>Ir ao compasso<input id="jump-bar" type="number" min="1" value="1"></label><button id="jump-go">Ir</button></div></section>
+<section class="panel"><div class="view-tools">
 <label>Visualização <select id="view"><option value="staff">Partitura tradicional</option><option value="grid">Grade de bateria</option></select></label>
 <label>Compassos por linha <select id="layout"><option>2</option><option>4</option><option>1</option></select></label>
 <label>Zoom <select id="zoom"><option value="1">100%</option><option value="0.8">80%</option><option value="1.2">120%</option></select></label>
-<label>Áudio local da mesma música (opcional)<input id="audio-file" type="file" accept="audio/*"></label>
+</div><div class="transport"><label>Áudio local da mesma música (opcional)<input id="audio-file" type="file" accept="audio/*"></label>
 <audio id="audio" controls preload="metadata"></audio>
 <label><input id="follow" type="checkbox" checked> Acompanhar compasso durante reprodução</label>
-<p id="staff-status" role="status"></p></section>
-<div id="staff-shell"><div id="staff"></div></div><div id="grid" hidden></div>
+<p id="staff-status" role="status"></p></div></section>
+<div id="staff-shell"><div id="staff"></div></div><div id="grid" hidden></div></div></div>
 </main>
 <script src="../../vendor/alphatab/alphaTab.min.js"></script><script src="../../score-format.js"></script><script src="../../drum-grid.js"></script><script src="./sections.js"></script><script src="./staff-sections.js"></script>
 <script>
@@ -47,6 +57,22 @@ let api=null, audioUrl=null, activeBar=-1, renderReady=false;
 let fingerprint=null,palette=defaults(),loadingId=0;
 let remote=null,remoteBusy=false,editVersion=0;
 let catalog=new Map();
+let scoreTitle="Demonstração";
+function updateCurrent(){const index=Math.max(0,activeBar);$("score-current").textContent=String(index+1);for(const b of $("section-timeline").children)b.dataset.active=String(index>=Number(b.dataset.start)&&index<=Number(b.dataset.end));}
+function updateOverview(){
+ $("score-title").textContent=scoreTitle;
+ $("score-bpm").textContent=Number(timing.bpm).toLocaleString("pt-BR",{maximumFractionDigits:2});
+ $("score-bars").textContent=String(marks.length);
+ $("jump-bar").max=String(marks.length);$("jump-bar").value=String(Math.max(1,Math.min(marks.length,Number($("jump-bar").value)||1)));
+ const line=$("section-timeline");line.replaceChildren();$("timeline-region").hidden=!$("enabled").checked;
+ for(let i=0;i<marks.length;){let end=i+1;while(end<marks.length&&marks[end].label===marks[i].label)end++;
+  const key=marks[i].label,name=TYPES[key][0],b=document.createElement("button");b.type="button";b.dataset.start=String(i);b.dataset.end=String(end-1);b.style.flexGrow=String(end-i);b.style.setProperty("--block-color",palette[key]);
+  const range=(i+1)+"–"+end;b.title=name+" · compassos "+range;b.setAttribute("aria-label",b.title);
+  const nameEl=document.createElement("span");nameEl.className="section-name";nameEl.textContent=name;const rangeEl=document.createElement("span");rangeEl.className="section-length";rangeEl.textContent=range;b.append(nameEl,rangeEl);const start=i;b.onclick=()=>goTo(start);line.append(b);i=end;
+ }updateCurrent();
+}
+$("jump-go").onclick=()=>{const n=Number($("jump-bar").value);if(Number.isInteger(n)&&n>=1&&n<=marks.length)goTo(n-1);else $("jump-bar").reportValidity()};
+$("jump-bar").addEventListener("keydown",e=>{if(e.key==="Enter")$("jump-go").click()});
 const remoteStatus=message=>{$("library-status").textContent=message};
 function remoteControls(){
  $("library-connect").disabled=remoteBusy;
@@ -97,6 +123,7 @@ $("library-open").onclick=()=>remoteAction(async()=>{
  if(request!==loadingId||edits!==editVersion)throw Error("A edição mudou durante o carregamento. Tente novamente.");
  if(!await openScore(data,bars,item.timing,[]))return;
  remote={id,revision:current.revision,fingerprint:key};
+ scoreTitle=item.title;updateOverview();
  if(current.record)applyRecord(current.record);
  editVersion=0;
  remoteStatus(item.title+" · revisão "+remote.revision+(current.record?" · marcações recuperadas.":" · sem marcações no servidor."));
@@ -174,7 +201,7 @@ function paintStaff(){
 }
 function loadStaff(data){
  if(api){api.destroy();api=null}
- staff.replaceChildren();renderReady=false;activeBar=-1;
+ staff.replaceChildren();renderReady=false;activeBar=-1;updateCurrent();
  const current=new alphaTab.AlphaTabApi(staff,{
  core:{engine:"svg",useWorker:false,fontDirectory:new URL("../../vendor/alphatab/font/",document.baseURI).href,logLevel:"warning"},
  display:{layoutMode:alphaTab.LayoutMode.Page,staveProfile:alphaTab.StaveProfile.Score,scale:Number($("zoom").value),barsPerRow:Number($("layout").value)},
@@ -198,7 +225,7 @@ function redraw(){
 function goTo(i,seek=true){
  if(!marks[i])return;
  if(seek&&audio.src){const t=timing.offset+i*240/timing.bpm;if(Number.isFinite(audio.duration))audio.currentTime=Math.min(t,audio.duration)}
- activeBar=i;
+ activeBar=i;updateCurrent();
  if($("view").value==="grid")rendered.cards[i].card.scrollIntoView({block:"center",behavior:"smooth"});
  else{
  StaffSections.positionCursor(staff,api,i);
@@ -209,7 +236,7 @@ function goTo(i,seek=true){
 $("view").onchange=()=>{const isStaff=$("view").value==="staff";$("staff-shell").hidden=!isStaff;$("grid").hidden=isStaff;if(isStaff)redraw()};
 $("layout").onchange=redraw;$("zoom").onchange=redraw;
 $("audio-file").onchange=()=>{if(audioUrl)URL.revokeObjectURL(audioUrl);const f=$("audio-file").files[0];audioUrl=f?URL.createObjectURL(f):null;if(audioUrl)audio.src=audioUrl;else audio.removeAttribute("src");audio.load();activeBar=-1};
-audio.addEventListener("timeupdate",()=>{if(!marks.length)return;const i=Math.max(0,Math.min(marks.length-1,Math.floor((audio.currentTime-timing.offset)/(240/timing.bpm))));if(i===activeBar)return;if($("follow").checked)goTo(i,false);else{activeBar=i;StaffSections.positionCursor(staff,api,i)}});
+audio.addEventListener("timeupdate",()=>{if(!marks.length)return;const i=Math.max(0,Math.min(marks.length-1,Math.floor((audio.currentTime-timing.offset)/(240/timing.bpm))));if(i===activeBar)return;if($("follow").checked)goTo(i,false);else{activeBar=i;updateCurrent();StaffSections.positionCursor(staff,api,i)}});
 let resizeTimer;window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(redraw,180)});
 function demoXml(){
  const measures=Array.from({length:32},(_,i)=>'<measure number="'+(i+1)+'">'+(i===0?'<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>percussion</sign></clef></attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>120</per-minute></metronome></direction-type><sound tempo="120"/></direction>':'')+Array.from({length:4},(_,j)=>'<note><unpitched><display-step>'+(j%2?'C':'F')+'</display-step><display-octave>'+(j%2?'5':'4')+'</display-octave></unpitched><duration>4</duration><instrument id="P1-I'+(j%2?'39':'37')+'"/><voice>1</voice><type>quarter</type><stem>down</stem></note>').join("")+'</measure>').join("");
@@ -228,12 +255,13 @@ function refresh(){
    b.onclick=()=>goTo(i);
    $("legend").append(b);
  }
- $("from").max=$("to").max=marks.length;
+ $("from").max=$("to").max=marks.length;updateOverview();
 }
 function show(bars,meta,segments){const next=mapSegments(segments,meta);score=bars;timing=meta;marks=next;rendered=renderDrumGrid($("grid"),score);refresh()}
 async function sample(){
  const data=demoXml(),bars=parseDrumGrid(data);
  if(!await openScore(data,bars,{bpm:120,offset:.24,measures:32},original))return;
+ scoreTitle="Demonstração · bateria";updateOverview();
  $("status").textContent="Demonstração: 24 compassos classificados como introdução e 8 como finalização (resultado real do teste sintético).";
 }
 function fail(e){$("status").textContent=e.message||"Arquivo inválido"}
@@ -248,6 +276,7 @@ $("xml").onchange=async()=>{try{
  const bpm=Number(xml.querySelector("per-minute")?.textContent);
  const offset=Number([...xml.querySelectorAll("miscellaneous-field")].find(n=>n.getAttribute("name")==="drumscribe-audio-offset-seconds")?.textContent||0);
  if(!await openScore(new Uint8Array(data),bars,{bpm,offset,measures:bars.length},[]))return;
+ scoreTitle=file.name.replace(/\.(musicxml|xml)$/i,"");updateOverview();
  $("status").textContent="Partitura carregada. Importe um relatório da mesma música ou edite manualmente.";
  }catch(e){fail(e)}};
 $("json").onchange=async()=>{try{

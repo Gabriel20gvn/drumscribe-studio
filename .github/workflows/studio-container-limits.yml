@@ -8,9 +8,9 @@ on:
         options: ['5', '4']
         default: '4'
       fixture:
-        description: 'Licensed Gospel, FusionJazz or repeated Gospel resource stress fixture'
+        description: 'Licensed Gospel, FusionJazz, Disco or repeated Gospel resource stress fixture'
         type: choice
-        options: ['gospel', 'fusionjazz', 'gospel-long']
+        options: ['gospel', 'fusionjazz', 'disco', 'gospel-long']
         default: 'gospel'
       score_grid:
         description: 'Experimental subdivisions per quarter note'
@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 45
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
-      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'fusionjazz' || inputs.fixture || 'gospel' }}
+      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'disco' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
       DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && '12' || inputs.score_grid || '4' }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
@@ -70,6 +70,7 @@ jobs:
           case "$STUDIO_FIXTURE_KIND" in
             gospel|gospel-long) track=Gospel; audio_sha=710052e6d696f807f02296492cd0dca4387df999 ;;
             fusionjazz) track=FusionJazz; audio_sha=dc2b338c713da1cd14b163a9f7dd0c9d48954131 ;;
+            disco) track=Disco; audio_sha=b0d066485216ce47e5ec9c3ce01369c3c816fc68 ;;
             *) exit 1 ;;
           esac
           echo "STUDIO_TRACK=$track" >> "$GITHUB_ENV"
@@ -210,6 +211,7 @@ jobs:
           class_sha,beat_sha={
               "Gospel":("09975477f7d272ddc61c8974fda95d955db3ae28","70e4c077e6b1e00b58340e59310567b9aedfb890"),
               "FusionJazz":("1c45e479251e23399057eb134bcc8f28d20893f4","813df715425df708b5d728bb4f3f4a05deb9195c"),
+              "Disco":("edf3def06fd1f3f0381bb902f30c020e3a768a1b","bbdcde23b20eb46e0d9b7ad5bbf52a3109f0aa4c"),
           }[track]
           rows=verified("reference-class.txt",class_sha)
           assert all(label in labels for _,label in rows)

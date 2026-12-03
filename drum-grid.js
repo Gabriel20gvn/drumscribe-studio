@@ -40,7 +40,8 @@ function parseDrumGrid(buffer) {
     }
     // The app currently aligns playback to 4/4. Reject other meters instead of showing a wrong cursor.
     if (!divisions || beats !== 4 || beatType !== 4) return null;
-    const slots = Array.from({ length: 16 }, () => new Map());
+    const subdivisions = divisions === 12 ? 12 : 4;
+    const slots = Array.from({ length: 4 * subdivisions }, () => new Map());
     let cursor = 0;
     let onset = 0;
     for (const el of measure.children) {
@@ -54,8 +55,8 @@ function parseDrumGrid(buffer) {
         const id = el.querySelector('instrument')?.getAttribute('id');
         const gm = instruments.get(id) ?? Number(id?.match(/-I(\d+)$/)?.[1]) - 1;
         const lane = DRUM_GRID_LANES.find(item => item.notes.includes(gm));
-        const index = Math.round(onset * 4 / divisions);
-        if (lane && index >= 0 && index < 16) {
+        const index = Math.round(onset * subdivisions / divisions);
+        if (lane && index >= 0 && index < slots.length) {
           const ghost = lane.label === 'Cx' && el.querySelector('notehead')?.getAttribute('parentheses') === 'yes';
           const previous = slots[index].get(lane.label);
           if (!previous || !ghost) slots[index].set(lane.label, ghost ? '(o)' : lane.symbol);
@@ -80,7 +81,9 @@ function renderDrumGrid(container, bars) {
     if (content != null) node.textContent = content;
     return node;
   }
-  const width = 410, firstX = 58, step = 21, top = 36, rowHeight = 27;
+  const maxSlots = Math.max(16, ...bars.map(bar => bar.slots.length));
+  const firstX = 58, beatWidth = maxSlots * 21 / 4, width = 74 + beatWidth * 4;
+  const step = beatWidth / 4, top = 36, rowHeight = 27;
   const height = top + DRUM_GRID_LANES.length * rowHeight + 10;
   bars.forEach((bar, barIndex) => {
     const card = document.createElement('section');
@@ -97,19 +100,25 @@ function renderDrumGrid(container, bars) {
       heading.append(lyric);
     }
     card.append(heading);
+    const subdivisions = bar.slots.length / 4;
+    const slotStep = beatWidth / subdivisions;
+    if (maxSlots > 16) card.style.overflowX = 'auto';
     const svg = svgNode('svg', { viewBox: `0 0 ${width} ${height}`, class: 'drum-grid-svg', role: 'img', 'aria-label': `Grade de bateria, compasso ${bar.number}` });
+    if (maxSlots > 16) svg.style.minWidth = `${width}px`;
     for (let beat = 0; beat < 4; beat++) {
-      svg.append(svgNode('rect', { x: firstX - step / 2 + beat * step * 4, y: top, width: step * 4, height: height - top, class: beat % 2 ? 'grid-beat-alt' : 'grid-beat' }));
-      svg.append(svgNode('line', { x1: firstX - step / 2 + beat * step * 4, x2: firstX - step / 2 + beat * step * 4, y1: top, y2: height, class: 'grid-beat-line' }));
+      const x = firstX - slotStep / 2 + beat * beatWidth;
+      svg.append(svgNode('rect', { x, y: top, width: beatWidth, height: height - top, class: beat % 2 ? 'grid-beat-alt' : 'grid-beat' }));
+      svg.append(svgNode('line', { x1: x, x2: x, y1: top, y2: height, class: 'grid-beat-line' }));
     }
-    for (let slot = 0; slot < 16; slot++) {
-      const count = slot % 4 === 0 ? String(slot / 4 + 1) : ['','e','+','a'][slot % 4];
-      svg.append(svgNode('text', { x: firstX + slot * step, y: 21, class: slot % 4 === 0 ? 'grid-count grid-main-count' : 'grid-count' }, count));
+    for (let slot = 0; slot < bar.slots.length; slot++) {
+      const within = slot % subdivisions;
+      const count = within === 0 ? String(slot / subdivisions + 1) : subdivisions === 12 ? String(within + 1) : ['','e','+','a'][within];
+      svg.append(svgNode('text', { x: firstX + slot * slotStep, y: 21, class: within === 0 ? 'grid-count grid-main-count' : 'grid-count' }, count));
     }
     DRUM_GRID_LANES.forEach((lane, row) => {
       const y = top + 17 + row * rowHeight;
       const present = bar.slots.some(slot => slot.has(lane.label));
-      svg.append(svgNode('line', { x1: 49, x2: 401, y1: y, y2: y, class: 'grid-lane-line' }));
+      svg.append(svgNode('line', { x1: 49, x2: width - 9, y1: y, y2: y, class: 'grid-lane-line' }));
       const label = svgNode('g', { class: present ? 'grid-label grid-has-hits' : 'grid-label' });
       label.append(svgNode('title', {}, lane.name));
       label.append(svgNode('rect', { x: 4, y: y - 11, width: 42, height: 21, rx: 5 }));
@@ -117,7 +126,7 @@ function renderDrumGrid(container, bars) {
       svg.append(label);
       bar.slots.forEach((slot, slotIndex) => {
         const hit = slot.get(lane.label);
-        if (hit) svg.append(svgNode('text', { x: firstX + slotIndex * step, y: y + 2, class: hit === '(o)' ? 'grid-hit grid-ghost' : 'grid-hit' }, hit));
+        if (hit) svg.append(svgNode('text', { x: firstX + slotIndex * slotStep, y: y + 2, class: hit === '(o)' ? 'grid-hit grid-ghost' : 'grid-hit' }, hit));
       });
     });
     const cursor = svgNode('line', { x1: firstX, x2: firstX, y1: top, y2: height, class: 'grid-playhead' });

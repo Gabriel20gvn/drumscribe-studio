@@ -34,6 +34,41 @@ const fs=require("node:fs");
   assert.equal(await page.evaluate(()=>remote.revision),1);
   assert.equal(await page.locator("#staff .staff-section").count(),s.measures);
   const score=await (await ctx.request.get(origin+"/api/section-library/"+s.id+"/score")).body();
+  const triplet=process.env.DRUMSCRIBE_SCORE_GRID==="12";
+  if(triplet){
+   const details=await page.evaluate(bytes=>{
+    const data=new Uint8Array(bytes);
+    const bars=parseDrumGrid(data);
+    const xml=new DOMParser().parseFromString(new TextDecoder().decode(data),"application/xml");
+    const expected=[];
+    const laneById={"P1-I37":"Bu","P1-I39":"Cx","P1-I43":"Ch","P1-I48":"Tm","P1-I50":"Cr"};
+    for(const m of xml.querySelectorAll("part > measure")){
+     let cursor=0,onset=0;const hits=new Set();
+     for(const el of m.children){
+      const d=Number(el.querySelector("duration")?.textContent||0);
+      if(el.localName==="backup"){cursor-=d;continue}
+      if(el.localName==="forward"){cursor+=d;continue}
+      if(el.localName!=="note")continue;
+      const chord=!!el.querySelector("chord");if(!chord)onset=cursor;
+      const lane=laneById[el.querySelector("instrument")?.getAttribute("id")];
+      if(lane)hits.add(`${onset}:${lane}`);
+      if(!chord)cursor+=d;
+     }
+     expected.push([...hits].sort());
+    }
+    const actual=bars.map(bar=>bar.slots.flatMap((slot,i)=>[...slot.keys()].map(lane=>`${i}:${lane}`)).sort());
+    return {expected,actual,slots:bars.map(bar=>bar.slots.length),staffBars:api.score.masterBars.length,unchanged:formatGeneratedDrumScore(data)===data};
+   },[...score]);
+   assert.equal(details.staffBars,s.measures);
+   assert.ok(details.unchanged);
+   assert.ok(details.slots.every(n=>n===48));
+   assert.deepEqual(details.actual,details.expected);
+   await page.locator("#view").selectOption("grid");
+   assert.equal(await page.locator("#grid .drum-grid-card").count(),s.measures);
+   assert.equal(await page.locator("#grid .drum-grid-card").first().locator(".grid-count").count(),48);
+   await page.locator("#view").selectOption("staff");
+   await page.waitForFunction(()=>renderReady);
+  }
   await page.locator("#from").fill("1");await page.locator("#to").fill("2");
   await page.locator("#type").selectOption("chorus");await page.locator("#apply").click();
   await page.locator("#color-chorus").evaluate(el=>{el.value="#123abc";el.dispatchEvent(new Event("input",{bubbles:true}))});
@@ -41,6 +76,15 @@ const fs=require("node:fs");
   await page.waitForFunction(()=>remote?.revision===2);
   await page.locator("#studio-audio").click();
   await page.waitForFunction(()=>Number.isFinite(audio.duration)&&audio.duration>0);
+  if(triplet){
+   await page.evaluate(async()=>{audio.muted=true;audio.currentTime=timing.offset+240/timing.bpm+0.1;await audio.play()});
+   const start=await page.evaluate(()=>audio.currentTime);
+   await page.waitForFunction(t=>audio.currentTime>t+0.15,start);
+   await page.evaluate(()=>audio.pause());
+   assert.equal(await page.locator("#score-current").textContent(),"2");
+   assert.equal(await page.locator("#staff .preview-cursor").isVisible(),true);
+   console.log("Triplet grid, AlphaTab bar count and audio-follow playback verified");
+  }
   assert.equal((await ctx.request.get(origin+"/api/studio/media/"+s.id+"/meta.json")).status(),404);
   assert.equal((await ctx.request.get(origin+"/api/studio/media/"+s.id+"/partitura_bateria.mid")).status(),200);
   const zip=await ctx.request.get(origin+"/api/studio/media/"+s.id+"/audio_kit_bateria.zip",{headers:{Range:"bytes=0-3"}});

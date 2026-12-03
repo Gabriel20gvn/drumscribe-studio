@@ -8,6 +8,10 @@ function formatGeneratedDrumScore(buffer) {
   const creators = [...doc.getElementsByTagName('creator')];
   if (!creators.some(el => (el.textContent || '').startsWith('DrumScribe AI'))) return buffer;
 
+  // The legacy formatter assumes exactly 16 ticks per measure. Never rewrite
+  // already-engraved tuplets or other subdivision counts.
+  if ([...doc.getElementsByTagName('divisions')].some(el => Number(el.textContent) !== 4) ||
+      doc.getElementsByTagName('time-modification').length) return buffer;
   const measures = [...doc.getElementsByTagName('measure')];
   const durations = [16, 12, 8, 6, 4, 3, 2, 1];
   const durationTypes = {

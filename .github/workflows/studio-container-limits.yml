@@ -35,6 +35,7 @@ on:
       - 'benchmark_pipeline.py'
       - 'tests/test_score_timing.py'
       - 'experiments/structure/studio_worker.py'
+      - 'experiments/structure/studio_coordinator.py'
       - 'experiments/structure/studio_api.py'
       - 'tests/test_studio_failures.py'
 permissions:

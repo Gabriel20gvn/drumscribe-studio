@@ -1,4 +1,5 @@
 """Exercise failure and single-job guard without real media or model downloads."""
+import hashlib
 import io
 import os
 import sys
@@ -8,6 +9,7 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 from experiments.structure.studio_api import Studio
+from experiments.structure.studio_coordinator import output_digest
 from experiments.structure.library_store import StoreError
 
 def audio():
@@ -59,3 +61,25 @@ class FailureTests(unittest.TestCase):
                         self.assertEqual(env.get("DRUMSCRIBE_SCORE_GRID"),expected)
                         self.assertNotIn("DRUMSCRIBE_TEST_PRIVATE_VALUE",env)
                         self.assertEqual(studio.status()["status"],"failed")
+
+    def test_output_digest_streams_and_preserves_file(self):
+        data=(b"score-output" * 200000) + b"end"
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"output.bin"
+            path.write_bytes(data)
+            expected=hashlib.sha256(data).hexdigest()
+            with patch.object(Path,"read_bytes",side_effect=AssertionError("unbounded read")):
+                self.assertEqual(output_digest(path),expected)
+                with patch("os.posix_fadvise",create=True) as advise, \
+                     patch("os.POSIX_FADV_DONTNEED",6,create=True):
+                    self.assertEqual(output_digest(path),expected)
+                    advise.assert_not_called()
+                    self.assertEqual(output_digest(path,release_cache=True),expected)
+                    advise.assert_called_once()
+                    self.assertEqual(advise.call_args.args[1:],(0,0,6))
+                    advise.side_effect=OSError("advice unavailable")
+                    self.assertEqual(output_digest(path,release_cache=True),expected)
+            self.assertEqual(path.read_bytes(),data)
+            with path.open("ab") as f:
+                f.write(b"changed")
+            self.assertNotEqual(output_digest(path),expected)

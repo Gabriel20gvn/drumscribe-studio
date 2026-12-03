@@ -99,6 +99,8 @@ class Studio:
                 env["DRUMSCRIBE_LAZY_MODELS"]="1"
             if os.environ.get("DRUMSCRIBE_BOUNDED_AUDIO")=="1":
                 env["DRUMSCRIBE_BOUNDED_AUDIO"]="1"
+            if env.get("DRUMSCRIBE_RESEARCH_ONLY")=="1" and os.environ.get("DRUMSCRIBE_SCORE_GRID")=="12":
+                env["DRUMSCRIBE_SCORE_GRID"]="12"
             module="experiments.structure.studio_coordinator" if self.mode=="split" else "experiments.structure.studio_worker"
             with MemorySample(os.getpid()) as memory, subprocess.Popen([sys.executable,"-m",module,str(job)],
                     cwd=REPO,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:

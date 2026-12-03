@@ -12,6 +12,11 @@ on:
         type: choice
         options: ['gospel', 'fusionjazz', 'gospel-long']
         default: 'gospel'
+      score_grid:
+        description: 'Experimental subdivisions per quarter note'
+        type: choice
+        options: ['4', '12']
+        default: '4'
       lazy_models:
         description: 'Load models sequentially'
         type: boolean
@@ -40,6 +45,7 @@ jobs:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'fusionjazz' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
+      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && '12' || inputs.score_grid || '4' }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +118,7 @@ jobs:
           start() {
             docker run -d --name drumscribe-studio-ci --init --memory="${STUDIO_MEMORY_GIB}g" --memory-swap="${STUDIO_MEMORY_GIB}g" --cpus=2 --pids-limit=1024 --cap-drop ALL --security-opt no-new-privileges \
               -p 127.0.0.1:8765:8765 -v drumscribe-ci-data:/data -v drumscribe-ci-cache:/home/drumscribe/.cache \
-              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE -e DRUMSCRIBE_LAZY_MODELS -e DRUMSCRIBE_BOUNDED_AUDIO drumscribe-studio-ci
+              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE -e DRUMSCRIBE_LAZY_MODELS -e DRUMSCRIBE_BOUNDED_AUDIO -e DRUMSCRIBE_SCORE_GRID drumscribe-studio-ci
             for i in $(seq 1 60); do
               if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then return 0; fi
               sleep 1
@@ -207,6 +213,7 @@ jobs:
           expected=[(labels[label],float(t)) for t,label in rows]
           beats=[float(t) for t,_ in verified("reference-beats.txt",beat_sha)]
           root=ET.parse("studio-results/score.musicxml").getroot()
+          assert root.findtext(".//divisions")==os.environ["DRUMSCRIBE_SCORE_GRID"], "Requested grid not exported"
           offset=float(root.findtext(".//miscellaneous-field[@name='drumscribe-audio-offset-seconds']"))
           p=Path("studio-results/report.json")
           report=json.loads(p.read_text())

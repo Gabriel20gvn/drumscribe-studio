@@ -9,6 +9,7 @@ import base64
 import shutil
 import zipfile
 import subprocess
+import struct
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
 from typing import Callable, Optional, Dict, Any, List
@@ -594,6 +595,41 @@ def _build_drum_musicxml(
     return parsed.toprettyxml(indent="  ", encoding="utf-8").decode("utf-8")
 
 
+def _write_triplet_drum_midi(path, bpm, measures_events):
+    """Research-only MIDI: exact 1/12-quarter ticks, GM percussion channel 10."""
+    ppq = 480
+    ticks_per_slot = ppq // 12
+    pitch = {"kick": 36, "snare": 38, "snare_ghost": 38, "tom": 47,
+             "hihat": 42, "crash": 49}
+
+    def vlq(value):
+        result = [value & 127]
+        while value >> 7:
+            value >>= 7
+            result.append((value & 127) | 128)
+        return bytes(reversed(result))
+
+    track = bytearray(b"\x00\xff\x51\x03" + round(60_000_000 / bpm).to_bytes(3, "big"))
+    track.extend(b"\x00\xff\x58\x04\x04\x02\x18\x08")
+    timeline = []
+    position = 0
+    for events in measures_events:
+        for duration, hits in events:
+            for key in sorted({pitch[piece] for piece in hits}):
+                timeline.append((position, 1, key))
+                timeline.append((position + duration * ticks_per_slot, 0, key))
+            position += duration * ticks_per_slot
+    previous = 0
+    for tick, on, key in sorted(timeline):
+        track.extend(vlq(tick - previous))
+        track.extend(bytes((0x99 if on else 0x89, key, 80 if on else 0)))
+        previous = tick
+    track.extend(vlq(position - previous) + b"\xff\x2f\x00")
+    with open(path, "wb") as f:
+        f.write(b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppq))
+        f.write(b"MTrk" + struct.pack(">I", len(track)) + track)
+
+
 def transcribe_drums_and_lyrics(
     drums_wav: str,
     vocals_wav: Optional[str],
@@ -618,7 +654,10 @@ def transcribe_drums_and_lyrics(
         bpm = 120.0
 
     sec_per_beat = 60.0 / bpm
-    sec_per_16th = sec_per_beat / 4.0
+    subdivisions = 12 if (os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" and
+                          os.environ.get("DRUMSCRIBE_SCORE_GRID") == "12") else 4
+    measure_steps = 4 * subdivisions
+    sec_per_step = sec_per_beat / subdivisions
     sec_per_measure = sec_per_beat * 4.0
 
     drum_events = _transcribe_drum_events_adtof(drums_wav, job_dir, preloaded_models[1] if preloaded_models is not None else None)
@@ -632,7 +671,7 @@ def transcribe_drums_and_lyrics(
 
     effective_duration = max(sec_per_measure, duration_sec - grid_origin)
     total_measures = max(1, int(math.ceil(effective_duration / sec_per_measure)))
-    total_steps = total_measures * 16
+    total_steps = total_measures * measure_steps
 
     grid: Dict[int, set] = {}
 
@@ -640,7 +679,7 @@ def transcribe_drums_and_lyrics(
         for t in times:
             if t < grid_origin - 0.05:
                 continue
-            step = int(round((t - grid_origin) / sec_per_16th))
+            step = int(round((t - grid_origin) / sec_per_step))
             if 0 <= step < total_steps:
                 score_piece = "snare_ghost" if piece == "snare" and t in ghost_snare_times else piece
                 grid.setdefault(step, set()).add(score_piece)
@@ -692,19 +731,21 @@ def transcribe_drums_and_lyrics(
             m_midi.insert(0.0, meter.TimeSignature("4/4"))
             m_midi.insert(0.0, tempo.MetronomeMark(number=bpm))
 
-        base_step = m_idx * 16
+        base_step = m_idx * measure_steps
         step_offset = 0
         m_events: List[tuple[int, set]] = []
 
-        while step_offset < 16:
+        while step_offset < measure_steps:
             abs_step = base_step + step_offset
             hits = grid.get(abs_step, set())
 
             span = 1
-            while (step_offset + span) < 16 and not grid.get(base_step + step_offset + span):
+            while (step_offset + span) < measure_steps and not grid.get(base_step + step_offset + span):
                 span += 1
 
-            if span >= 8 and (step_offset % 8 == 0):
+            if subdivisions == 12:
+                dur_steps = 1
+            elif span >= 8 and (step_offset % 8 == 0):
                 dur_steps = 8
             elif span >= 4 and (step_offset % 4 == 0):
                 dur_steps = 4
@@ -715,6 +756,9 @@ def transcribe_drums_and_lyrics(
 
             m_events.append((dur_steps, hits))
 
+            if subdivisions == 12:
+                step_offset += dur_steps
+                continue
             quarter_len = dur_steps * 0.25
             if not hits:
                 m_midi.append(note.Rest(quarterLength=quarter_len))
@@ -727,17 +771,22 @@ def transcribe_drums_and_lyrics(
             step_offset += dur_steps
 
         measures_events.append(m_events)
-        midi_part.append(m_midi)
+        if subdivisions == 4:
+            midi_part.append(m_midi)
 
-    midi_score.append(midi_part)
+    if subdivisions == 4:
+        midi_score.append(midi_part)
 
-    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin)
+    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin, subdivisions=subdivisions)
     xml_path = os.path.join(job_dir, "partitura_bateria.musicxml")
     with open(xml_path, "w", encoding="utf-8") as f:
         f.write(xml_content)
 
     mid_path = os.path.join(job_dir, "partitura_bateria.mid")
-    midi_score.write("midi", fp=mid_path)
+    if subdivisions == 12:
+        _write_triplet_drum_midi(mid_path, bpm, measures_events)
+    else:
+        midi_score.write("midi", fp=mid_path)
 
     return {
         "bpm": bpm,

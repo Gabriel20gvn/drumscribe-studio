@@ -1,4 +1,4 @@
-name: DrumScribe research container 4 GiB validation
+name: DrumScribe parallel memory 4 GiB validation
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +22,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: [test/actions-cpu-smoke]
+    branches: [test/parallel-memory]
     paths:
       - '.github/workflows/studio-container-limits.yml'
       - 'Dockerfile.studio-research'
@@ -41,12 +41,12 @@ permissions:
   contents: read
 jobs:
   container:
-    if: github.ref == 'refs/heads/test/actions-cpu-smoke'
+    if: github.ref == 'refs/heads/test/parallel-memory'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
-      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'fusionjazz' || inputs.fixture || 'gospel' }}
+      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'gospel-long' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
       DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && '12' || inputs.score_grid || '4' }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
@@ -186,6 +186,8 @@ jobs:
           if long_fixture:
               report["fixture"]+=" repeated and truncated to 300 seconds (resource stress only)"
               assert report["performance"]["audio_seconds"]==300
+          import xml.etree.ElementTree as ET
+          assert ET.parse("studio-results/score.musicxml").findtext(".//divisions")==os.environ["DRUMSCRIBE_SCORE_GRID"]
           report["limitations"]="Real annotated recording; this run checks integration and resource usage, not transcription accuracy. RSS sampling may miss brief peaks."
           report["cgroup"]=json.loads(Path("studio-results/cgroup-generation.json").read_text())
           p.write_text(json.dumps(report,indent=2))

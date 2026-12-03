@@ -7,6 +7,11 @@ on:
         type: choice
         options: ['5', '4']
         default: '4'
+      fixture:
+        description: 'Licensed Gospel original or repeated 300-second resource stress fixture'
+        type: choice
+        options: ['gospel', 'gospel-long']
+        default: 'gospel'
       lazy_models:
         description: 'Load models sequentially'
         type: boolean
@@ -31,6 +36,7 @@ jobs:
     timeout-minutes: 45
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
+      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'gospel-long' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
@@ -51,6 +57,30 @@ jobs:
           python -m unittest discover -s tests -p test_studio_failures.py -v
           curl --fail --location --retry 3 --output fixture.wav 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/audio/full_mix/MusicDelta_Gospel_MIX.wav'
           python -c 'import hashlib,soundfile as sf; b=open("fixture.wav","rb").read(); assert hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()=="710052e6d696f807f02296492cd0dca4387df999"; print(sf.info("fixture.wav"))'
+          if [ "$STUDIO_FIXTURE_KIND" = gospel-long ]; then
+            python - <<'PY'
+          import os, wave
+          with wave.open('fixture.wav', 'rb') as source:
+              params = source.getparams()
+              assert params.sampwidth == 2 and params.nchannels in (1, 2)
+              target = 300 * params.framerate
+              assert target * params.nchannels * params.sampwidth + 44 <= 64 * 1024 * 1024
+              with wave.open('fixture-long.wav', 'wb') as dest:
+                  dest.setparams(params)
+                  remaining = target
+                  while remaining:
+                      data = source.readframes(min(65536, remaining))
+                      if not data:
+                          source.rewind()
+                          continue
+                      dest.writeframesraw(data)
+                      remaining -= len(data) // (params.nchannels * params.sampwidth)
+          os.replace('fixture-long.wav', 'fixture.wav')
+          with wave.open('fixture.wav', 'rb') as source:
+              assert source.getnframes() == 300 * source.getframerate()
+          assert os.path.getsize('fixture.wav') <= 64 * 1024 * 1024
+          PY
+          fi
           npm install --no-save --ignore-scripts --no-package-lock playwright@1.56.1
           if command -v google-chrome >/dev/null; then
             echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
@@ -128,18 +158,23 @@ jobs:
           timeout 180 node tests/studio_restart.cjs
           docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py | tee studio-results/cgroup-recreated.json
           python - <<'PY'
-          import json
+          import json,os
           from pathlib import Path
           p=Path("studio-results/report.json")
           report=json.loads(p.read_text())
           report["container_recreated_with_persistent_volume"]=True
+          long_fixture=os.environ["STUDIO_FIXTURE_KIND"]=="gospel-long"
           report["fixture"]="MusicDelta_Gospel_MIX (MDB Drums, CC BY-NC-SA 4.0)"
+          if long_fixture:
+              report["fixture"]+=" repeated and truncated to 300 seconds (resource stress only)"
+              assert report["performance"]["audio_seconds"]==300
           report["limitations"]="Real annotated recording; this run checks integration and resource usage, not transcription accuracy. RSS sampling may miss brief peaks."
           report["cgroup"]=json.loads(Path("studio-results/cgroup-generation.json").read_text())
           p.write_text(json.dumps(report,indent=2))
           print("Restricted container report",json.dumps(report))
           PY
       - name: Compare Gospel score with annotated drum onsets
+        if: env.STUDIO_FIXTURE_KIND == 'gospel'
         run: |
           curl --fail --location --retry 3 -o gospel-class.txt 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/class/MusicDelta_Gospel_class.txt'
           curl --fail --location --retry 3 -o gospel-beats.txt 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/beats/MusicDelta_Gospel_MIX.beats'
@@ -238,7 +273,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: drumscribe-gospel-${{ env.STUDIO_MEMORY_GIB }}gib
+          name: drumscribe-${{ env.STUDIO_FIXTURE_KIND }}-${{ env.STUDIO_MEMORY_GIB }}gib
           path: studio-results/
           retention-days: 3
           if-no-files-found: warn

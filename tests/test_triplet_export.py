@@ -1,5 +1,6 @@
 """Opt-in 12-subdivision MusicXML writer regression; no inference or publication."""
 import unittest
+from unittest.mock import Mock
 import os
 import tempfile
 from pathlib import Path
@@ -8,7 +9,7 @@ import numpy as np
 from music21 import midi
 import xml.etree.ElementTree as ET
 from benchmark_pipeline import events_from_score
-from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid, _choose_research_measure_grids
+from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid, _choose_research_measure_grids, _release_pre_whisper_cache
 
 class TripletExportTests(unittest.TestCase):
     def test_default_is_legacy_four(self):
@@ -172,3 +173,59 @@ class TripletExportTests(unittest.TestCase):
         # to an off-grid position in its previous measure.
         self.assertEqual(_choose_research_measure_grids(
             {"kick": [i / 24 for i in range(48)] + [1.99]}, 0, 120, 2), [12, 4])
+
+    def test_pre_whisper_cache_advice_is_best_effort_and_preserves_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("drums.wav", "bass.wav", "vocals.wav", "unrelated.wav"):
+                (root / name).write_bytes(name.encode())
+            advised = []
+            def capture(fd, offset, length, advice):
+                self.assertEqual((offset, length, advice), (0, 0, 6))
+                advised.append(os.fstat(fd).st_ino)
+                raise OSError("optional cache advice unavailable")
+            with patch("os.posix_fadvise", side_effect=capture, create=True), \
+                 patch("os.POSIX_FADV_DONTNEED", 6, create=True):
+                _release_pre_whisper_cache(tmp)
+            self.assertCountEqual(advised, [(root / name).stat().st_ino
+                                           for name in ("drums.wav", "bass.wav")])
+            for name in ("drums.wav", "bass.wav", "vocals.wav", "unrelated.wav"):
+                self.assertEqual((root / name).read_bytes(), name.encode())
+
+    def test_bounded_research_preserves_whisper_arguments_and_lyrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vocals = Path(tmp) / "vocals.wav"
+            vocals.touch()
+            events = {"kick":[0.0, 2.0], "snare":[0.5], "tom":[],
+                      "hihat":[0.0], "crash":[]}
+            model = Mock()
+            model.transcribe.return_value = {"segments":[
+                {"words":[{"start":0.1,"word":"First"},{"start":2.1,"word":"Second"}]},
+                {"start":2.5,"text":"Third"},
+            ]}
+            results = []
+            for bounded in ("0", "1"):
+                with patch.dict(os.environ, {"DRUMSCRIBE_RESEARCH_ONLY":"1",
+                                             "DRUMSCRIBE_BOUNDED_AUDIO":bounded,
+                                             "DRUMSCRIBE_SCORE_GRID":"adaptive"}), \
+                     patch("processor.librosa.load", return_value=(np.zeros(22050*4),22050)), \
+                     patch("processor.librosa.get_duration", return_value=4.0), \
+                     patch("processor.librosa.beat.beat_track", return_value=(120, np.array([0,1]))), \
+                     patch("processor.librosa.frames_to_time", return_value=np.array([0.0,.5])), \
+                     patch("processor._refine_bpm_from_beats", return_value=120), \
+                     patch("processor._transcribe_drum_events_adtof", return_value=events), \
+                     patch("processor._detect_ghost_snare_times", return_value=set()), \
+                     patch("processor.first_drum_beat_origin", return_value=0.0), \
+                     patch("processor.whisper.load_model", return_value=model) as loader, \
+                     patch("processor._release_pre_whisper_cache") as advice:
+                    result = transcribe_drums_and_lyrics("unused.wav", str(vocals), "test", tmp)
+                loader.assert_called_once_with("small")
+                self.assertEqual(advice.call_count, int(bounded))
+                model.transcribe.assert_called_with(str(vocals), language="pt", word_timestamps=True)
+                xml = (Path(tmp) / result["musicxml"]).read_bytes()
+                midi_data = (Path(tmp) / result["midi"]).read_bytes()
+                root = ET.fromstring(xml)
+                self.assertEqual([m.findtext("direction/direction-type/words")
+                                  for m in root.findall(".//measure")], ["First", "Second Third"])
+                results.append((xml, midi_data))
+            self.assertEqual(results[0], results[1])

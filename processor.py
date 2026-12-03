@@ -697,6 +697,25 @@ def _choose_research_measure_grids(drum_events, origin, bpm, total_measures):
             for events in by_measure]
 
 
+def _release_pre_whisper_cache(job_dir):
+    """Best-effort Linux cache advice for finished, job-local non-vocal inputs."""
+    if not (hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED")):
+        return
+    # Do not touch the active vocal input, model files or persistent library.
+    names = ("upload.wav", "raw_audio.wav", "drums.wav", "bass.wav", "other.wav",
+             "playback_sem_bateria.wav", "drums.mp3", "bass.mp3", "other.mp3",
+             "no_drums.mp3")
+    # The default Demucs research model writes a second set of stems here.
+    names += tuple(os.path.join("stems_out", "htdemucs", "raw_audio", name)
+                   for name in ("drums.wav", "bass.wav", "other.wav", "vocals.wav"))
+    for name in names:
+        try:
+            with open(os.path.join(job_dir, name), "rb") as source:
+                os.posix_fadvise(source.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        except OSError:
+            pass  # Missing files or unsupported advice do not affect inference.
+
+
 def transcribe_drums_and_lyrics(
     drums_wav: str,
     vocals_wav: Optional[str],
@@ -774,7 +793,14 @@ def transcribe_drums_and_lyrics(
             hits.discard("snare_ghost")
 
     lyrics_by_measure: Dict[int, list[str]] = {}
+    bounded_research = (os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" and
+                        os.environ.get("DRUMSCRIBE_BOUNDED_AUDIO") == "1")
     if vocals_wav and os.path.exists(vocals_wav):
+        if bounded_research:
+            # Drum features are no longer needed; keep the exact Whisper model,
+            # audio input and decoding options unchanged.
+            del y, beat_frames, beat_times, tempo_est
+            _release_pre_whisper_cache(job_dir)
         if progress_cb:
             progress_cb(75, f"Transcrevendo letra com Whisper ({whisper_model_name}) e alinhando compassos...")
         w_model = preloaded_models[2] if preloaded_models is not None else whisper.load_model(whisper_model_name)
@@ -784,6 +810,8 @@ def transcribe_drums_and_lyrics(
             language=lang_arg,
             word_timestamps=True
         )
+        if bounded_research:
+            del w_model
         for seg in result.get("segments", []):
             words = seg.get("words", [])
             if words:

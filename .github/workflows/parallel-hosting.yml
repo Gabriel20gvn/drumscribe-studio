@@ -10,6 +10,7 @@ on:
       - 'processor.py'
       - 'experiments/structure/**'
       - 'tests/studio_cgroup.py'
+      - 'tests/library_preview_fixture.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,7 +32,10 @@ jobs:
           export DRUMSCRIBE_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
           echo "::add-mask::$DRUMSCRIBE_PASSWORD"
           compose() { docker compose -f compose.studio-research.yml "$@"; }
-          trap 'compose down -v --remove-orphans' EXIT
+          restored() { compose -p "${COMPOSE_PROJECT_NAME}-restored" "$@"; }
+          snapshot="$(mktemp)"
+          chmod 600 "$snapshot"
+          trap 'restored down -v --remove-orphans; compose down -v --remove-orphans; rm -f "$snapshot"' EXIT
           compose config --quiet
           compose up -d --build
           ready() {
@@ -53,3 +57,33 @@ jobs:
           test "$(compose exec -T studio cat /home/drumscribe/.cache/.ci-volume-check)" = cache-ok
           compose exec -T -e STUDIO_MEMORY_GIB studio python - < tests/studio_cgroup.py
           echo "PASS: local package, authentication, cgroup limits and persistent volumes"
+          # Synthetic score and real SQLite sidecar; no production library.
+          compose exec -T studio python - /data/studio/library < tests/library_preview_fixture.py
+          compose exec -T studio python - <<'PY'
+          from experiments.structure.library_store import SectionStore, LABELS
+          store=SectionStore("/data/studio/library","/data/studio/metadata/sections.sqlite")
+          fingerprint,timing=store.item("song-a")
+          record={"version":2,"fingerprint":fingerprint,"timing":timing,"enabled":True,
+                  "palette":{label:"#123abc" for label in LABELS},
+                  "bars":[{"measure":i+1,"label":"chorus","source":"manual","segmentId":1}
+                          for i in range(timing["measures"])]}
+          assert store.save("song-a",record,0)["revision"]==1
+          PY
+          api() { curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "http://127.0.0.1:8765$1"; }
+          before_score="$(api /api/section-library/song-a/score | sha256sum)"
+          before_record="$(api /api/sections/song-a | sha256sum)"
+          # Cold snapshot, with all writers stopped. Only the experimental
+          # data directory; no model cache, environment or credentials.
+          compose stop studio
+          compose run --rm --no-deps -T studio tar -C /data -cf - studio > "$snapshot"
+          test -s "$snapshot"
+          # Restore into a completely distinct Compose project/volume.
+          restored run --rm --no-deps -T studio sh -ec 'test ! -e /data/studio; tar -C /data -xf -' < "$snapshot"
+          restored up -d --no-deps studio
+          ready
+          test "$(api /api/section-library/song-a/score | sha256sum)" = "$before_score"
+          test "$(api /api/sections/song-a | sha256sum)" = "$before_record"
+          api /api/sections/song-a | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["revision"]==1 and r["record"]["bars"][0]["label"]=="chorus"'
+          restored exec -T studio python -c 'import sqlite3; db=sqlite3.connect("/data/studio/metadata/sections.sqlite"); assert db.execute("PRAGMA integrity_check").fetchone()==("ok",)'
+          restored exec -T -e STUDIO_MEMORY_GIB studio python - < tests/studio_cgroup.py
+          echo "PASS: cold migration to distinct volume preserves score hash and SQLite revision"

@@ -8,9 +8,9 @@ on:
         options: ['5', '4']
         default: '4'
       fixture:
-        description: 'Licensed Gospel original or repeated 300-second resource stress fixture'
+        description: 'Licensed Gospel, FusionJazz or repeated Gospel resource stress fixture'
         type: choice
-        options: ['gospel', 'gospel-long']
+        options: ['gospel', 'fusionjazz', 'gospel-long']
         default: 'gospel'
       lazy_models:
         description: 'Load models sequentially'
@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 45
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
-      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'gospel-long' || inputs.fixture || 'gospel' }}
+      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'fusionjazz' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
@@ -51,12 +51,18 @@ jobs:
           node-version: '24'
       - name: Build isolated CPU research image
         run: docker build -f Dockerfile.studio-research -t drumscribe-studio-ci .
-      - name: Prepare licensed Gospel fixture and browser
+      - name: Prepare licensed fixture and browser
         run: |
           python -m pip install numpy==1.26.4 soundfile==0.13.1 fastapi==0.115.12
           python -m unittest discover -s tests -p test_studio_failures.py -v
-          curl --fail --location --retry 3 --output fixture.wav 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/audio/full_mix/MusicDelta_Gospel_MIX.wav'
-          python -c 'import hashlib,soundfile as sf; b=open("fixture.wav","rb").read(); assert hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()=="710052e6d696f807f02296492cd0dca4387df999"; print(sf.info("fixture.wav"))'
+          case "$STUDIO_FIXTURE_KIND" in
+            gospel|gospel-long) track=Gospel; audio_sha=710052e6d696f807f02296492cd0dca4387df999 ;;
+            fusionjazz) track=FusionJazz; audio_sha=dc2b338c713da1cd14b163a9f7dd0c9d48954131 ;;
+            *) exit 1 ;;
+          esac
+          echo "STUDIO_TRACK=$track" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 --output fixture.wav "https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/audio/full_mix/MusicDelta_${track}_MIX.wav"
+          python -c 'import hashlib,sys,soundfile as sf; b=open("fixture.wav","rb").read(); assert hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()==sys.argv[1]; print(sf.info("fixture.wav"))' "$audio_sha"
           if [ "$STUDIO_FIXTURE_KIND" = gospel-long ]; then
             python - <<'PY'
           import os, wave
@@ -164,7 +170,7 @@ jobs:
           report=json.loads(p.read_text())
           report["container_recreated_with_persistent_volume"]=True
           long_fixture=os.environ["STUDIO_FIXTURE_KIND"]=="gospel-long"
-          report["fixture"]="MusicDelta_Gospel_MIX (MDB Drums, CC BY-NC-SA 4.0)"
+          report["fixture"]="MusicDelta_"+os.environ["STUDIO_TRACK"]+"_MIX (MDB Drums, CC BY-NC-SA 4.0)"
           if long_fixture:
               report["fixture"]+=" repeated and truncated to 300 seconds (resource stress only)"
               assert report["performance"]["audio_seconds"]==300
@@ -173,13 +179,13 @@ jobs:
           p.write_text(json.dumps(report,indent=2))
           print("Restricted container report",json.dumps(report))
           PY
-      - name: Compare Gospel score with annotated drum onsets
-        if: env.STUDIO_FIXTURE_KIND == 'gospel'
+      - name: Compare score with annotated drum onsets
+        if: env.STUDIO_FIXTURE_KIND != 'gospel-long'
         run: |
-          curl --fail --location --retry 3 -o gospel-class.txt 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/class/MusicDelta_Gospel_class.txt'
-          curl --fail --location --retry 3 -o gospel-beats.txt 'https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/beats/MusicDelta_Gospel_MIX.beats'
+          curl --fail --location --retry 3 -o reference-class.txt "https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/class/MusicDelta_${STUDIO_TRACK}_class.txt"
+          curl --fail --location --retry 3 -o reference-beats.txt "https://raw.githubusercontent.com/CarlSouthall/MDBDrums/b29e2d63c3a023506f4bf353c5b2e8a558eed135/MDB%20Drums/annotations/beats/MusicDelta_${STUDIO_TRACK}_MIX.beats"
           python - <<'PY'
-          import hashlib,json,statistics
+          import hashlib,json,os,statistics
           from pathlib import Path
           import xml.etree.ElementTree as ET
           from benchmark_pipeline import events_from_score,compare
@@ -188,17 +194,22 @@ jobs:
               assert hashlib.sha1(("blob "+str(len(b))+chr(0)).encode()+b).hexdigest()==sha
               return [line.split() for line in b.decode().splitlines() if line.strip()]
           labels={"KD":"kick","SD":"snare","HH":"hihat","TT":"tom","CY":"crash"}
-          rows=verified("gospel-class.txt","09975477f7d272ddc61c8974fda95d955db3ae28")
+          track=os.environ["STUDIO_TRACK"]
+          class_sha,beat_sha={
+              "Gospel":("09975477f7d272ddc61c8974fda95d955db3ae28","70e4c077e6b1e00b58340e59310567b9aedfb890"),
+              "FusionJazz":("1c45e479251e23399057eb134bcc8f28d20893f4","813df715425df708b5d728bb4f3f4a05deb9195c"),
+          }[track]
+          rows=verified("reference-class.txt",class_sha)
           assert all(label in labels for _,label in rows)
           expected=[(labels[label],float(t)) for t,label in rows]
-          beats=[float(t) for t,_ in verified("gospel-beats.txt","70e4c077e6b1e00b58340e59310567b9aedfb890")]
+          beats=[float(t) for t,_ in verified("reference-beats.txt",beat_sha)]
           root=ET.parse("studio-results/score.musicxml").getroot()
           offset=float(root.findtext(".//miscellaneous-field[@name='drumscribe-audio-offset-seconds']"))
           p=Path("studio-results/report.json")
           report=json.loads(p.read_text())
           actual=events_from_score(root,report["bpm"],offset)
           assert expected and actual
-          metrics={"reference":"MDB Drums MusicDelta Gospel, CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, fixed tempo grid, no accuracy threshold; zero-reference classes not interpretable as recall."}
+          metrics={"reference":"MDB Drums MusicDelta "+track+", CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, fixed tempo grid, no accuracy threshold; zero-reference classes not interpretable as recall."}
           reference_bpm=metrics["reference_bpm_median"]
           detected_bpm=metrics["detected_bpm"]
           ratio=min((0.5,1.0,2.0),key=lambda r:abs(detected_bpm*r-reference_bpm))
@@ -251,7 +262,7 @@ jobs:
           metrics["quantization_warning"]="Offline fixed-grid simulation using detected BPM and origin; not actual MusicXML, MIDI, tuplet engraving or playback validation."
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
-          print("GOSPEL_NOTE_METRICS",json.dumps(metrics))
+          print("STUDIO_NOTE_METRICS",json.dumps(metrics))
           PY
       - name: Container diagnostics
         if: always()

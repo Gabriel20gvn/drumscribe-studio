@@ -1,5 +1,6 @@
 """Exercise failure and single-job guard without real media or model downloads."""
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -33,3 +34,28 @@ class FailureTests(unittest.TestCase):
             self.assertEqual(studio.store.catalog(),{"items":[]})
             retry=studio.start(audio(),"Retry")
             self.assertNotEqual(job,retry)
+
+    def test_score_grid_is_forwarded_only_for_research(self):
+        # Inspect the real subprocess environment without launching models.
+        for mode in ("split", "combined"):
+            for research, grid, expected in (
+                ("1", "adaptive", "adaptive"), ("1", "auto", "auto"),
+                ("1", "12", "12"), ("1", "4", None),
+                ("1", "invalid", None), ("0", "adaptive", None),
+            ):
+                with self.subTest(mode=mode, research=research, grid=grid):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        studio=Studio(Path(tmp)/"studio",sys.executable,mode=mode)
+                        job=studio.start(audio(),"Synthetic")
+                        with patch.dict(os.environ, {
+                            "DRUMSCRIBE_RESEARCH_ONLY":research,
+                            "DRUMSCRIBE_SCORE_GRID":grid,
+                            "DRUMSCRIBE_TEST_PRIVATE_VALUE":"not-forwarded",
+                        }), patch("experiments.structure.studio_api.subprocess.Popen",
+                                  side_effect=OSError("simulated launch failure")) as launch:
+                            studio.run(job,"Synthetic")
+                        launch.assert_called_once()
+                        env=launch.call_args.kwargs["env"]
+                        self.assertEqual(env.get("DRUMSCRIBE_SCORE_GRID"),expected)
+                        self.assertNotIn("DRUMSCRIBE_TEST_PRIVATE_VALUE",env)
+                        self.assertEqual(studio.status()["status"],"failed")

@@ -675,11 +675,24 @@ def _choose_research_measure_grids(drum_events, origin, bpm, total_measures):
     for piece, times in drum_events.items():
         for t in times:
             t = float(t)
-            if math.isfinite(t) and origin <= t < origin + total_measures * bar_seconds:
-                idx = min(total_measures - 1, int((t - origin) / bar_seconds))
-                by_measure[idx].setdefault(piece, []).append(t)
-    # Eight distinct onsets provide a small minimum for a four-beat measure.
-    # Reuse the track-wide timing-budget heuristic, not reference annotations.
+            if math.isfinite(t) and t >= origin - 0.05:
+                fine_step = round((t - origin) / (bar_seconds / 48))
+                if 0 <= fine_step < total_measures * 48:
+                    by_measure[fine_step // 48].setdefault(piece, []).append(t)
+    # Use the validated track-wide selector as a resolution floor. A fine
+    # track may use simpler notation only where its quantized onsets do not
+    # move at all. A sparse measure is not evidence for changing the rhythm.
+    baseline = _choose_research_score_grid(drum_events, origin, bpm)
+    if baseline == 12:
+        step_seconds = 60.0 / bpm / 12
+        grids = [4] * total_measures
+        for events in by_measure:
+            for times in events.values():
+                for t in times:
+                    step = round((t - origin) / step_seconds)
+                    if 0 <= step < total_measures * 48 and step % 3:
+                        grids[step // 48] = 12
+        return grids
     return [_choose_research_score_grid(events, origin, bpm, min_onsets=8)
             for events in by_measure]
 
@@ -738,9 +751,18 @@ def transcribe_drums_and_lyrics(
             if adaptive:
                 if not math.isfinite(float(t)):
                     continue
-                idx = min(total_measures - 1, max(0, int((t - grid_origin) / sec_per_measure)))
+                # Decide the destination measure on the common fine clock.
+                # This avoids treating a hit near a boundary as part of a
+                # different grid from the one that will export it.
+                fine_step = int(round((t - grid_origin) / sec_per_step))
+                if not 0 <= fine_step < total_steps:
+                    continue
+                idx = fine_step // 48
                 local_grid = measure_grids[idx]
-                step = int(round((t - grid_origin) / (sec_per_beat / local_grid))) * (subdivisions // local_grid)
+                if local_grid == 12:
+                    step = fine_step
+                else:
+                    step = int(round((t - grid_origin) / (sec_per_beat / 4))) * 3
             else:
                 step = int(round((t - grid_origin) / sec_per_step))
             if 0 <= step < total_steps:

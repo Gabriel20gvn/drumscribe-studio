@@ -160,3 +160,15 @@ class TripletExportTests(unittest.TestCase):
                     notes.append((tick, event.pitch))
             pitches = {"kick":36,"snare":38,"hihat":42,"crash":49}
             self.assertEqual(sorted(notes), sorted((round(time*960), pitches[piece]) for piece,time in expected))
+
+    def test_adaptive_fine_track_preserves_sparse_and_boundary_notes(self):
+        # Fine track followed by a sparse bar: insufficient local samples
+        # must not flatten a real triplet. A straight-only bar may simplify.
+        events = {"hihat": [i / 24 for i in range(48)] + [4 + i / 8 for i in range(16)],
+                  "kick": [2 + 1 / 24, 3.99], "snare": [2 + 2 / 24]}
+        self.assertEqual(_choose_research_score_grid(events, 0, 120), 12)
+        self.assertEqual(_choose_research_measure_grids(events, 0, 120, 3), [12, 12, 4])
+        # A note just before the bar line rounds to the next bar, not
+        # to an off-grid position in its previous measure.
+        self.assertEqual(_choose_research_measure_grids(
+            {"kick": [i / 24 for i in range(48)] + [1.99]}, 0, 120, 2), [12, 4])

@@ -15,7 +15,7 @@ on:
       score_grid:
         description: 'Experimental subdivisions per quarter note'
         type: choice
-        options: ['4', '12', 'auto']
+        options: ['4', '12', 'auto', 'adaptive']
         default: '4'
       lazy_models:
         description: 'Load models sequentially'
@@ -48,7 +48,7 @@ jobs:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'disco' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
-      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && 'auto' || inputs.score_grid || '4' }}
+      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && 'adaptive' || inputs.score_grid || '4' }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -220,7 +220,7 @@ jobs:
           root=ET.parse("studio-results/score.musicxml").getroot()
           requested_grid=os.environ["DRUMSCRIBE_SCORE_GRID"]
           exported_grid=root.findtext(".//divisions")
-          assert exported_grid in ("4","12") and (requested_grid=="auto" or exported_grid==requested_grid), "Requested grid not exported"
+          assert exported_grid in ("4","12") and (requested_grid=="auto" or (requested_grid=="adaptive" and exported_grid=="12") or exported_grid==requested_grid), "Requested grid not exported"
           offset=float(root.findtext(".//miscellaneous-field[@name='drumscribe-audio-offset-seconds']"))
           p=Path("studio-results/report.json")
           report=json.loads(p.read_text())
@@ -279,6 +279,8 @@ jobs:
           metrics["quantization_warning"]="Offline fixed-grid simulation using detected BPM and origin; not actual MusicXML, MIDI, tuplet engraving or playback validation."
           metrics["requested_grid"]=requested_grid
           metrics["exported_grid"]=int(exported_grid)
+          metrics["triplet_measures"]=sum(m.find(".//time-modification") is not None for m in root.findall(".//measure"))
+          metrics["straight_measures"]=len(root.findall(".//measure"))-metrics["triplet_measures"]
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
           print("STUDIO_NOTE_METRICS",json.dumps(metrics))

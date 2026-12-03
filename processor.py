@@ -418,6 +418,7 @@ def _build_drum_musicxml(
     lyrics_by_measure: Dict[int, List[str]],
     audio_offset_seconds: float = 0.0,
     subdivisions: int = 4,
+    measure_grids=None,
 ) -> str:
     """
     MusicXML 3.1 com numeração MIDI 1-based (GM MIDI + 1):
@@ -426,9 +427,14 @@ def _build_drum_musicxml(
     """
     if subdivisions not in (4, 12):
         raise ValueError("Unsupported experimental score grid")
-    measure_steps = 4 * subdivisions
-    for events in measures_events:
-        if any(d <= 0 for d, _ in events) or sum(d for d, _ in events) != measure_steps:
+    if measure_grids is None:
+        measure_grids = [subdivisions] * len(measures_events)
+    if len(measure_grids) != len(measures_events) or any(
+        g not in (4, 12) or subdivisions % g for g in measure_grids
+    ):
+        raise ValueError("Invalid per-measure score grid")
+    for events, local_grid in zip(measures_events, measure_grids):
+        if any(d <= 0 for d, _ in events) or sum(d for d, _ in events) != 4 * local_grid:
             raise ValueError("Invalid measure duration for score grid")
     score = ET.Element("score-partwise", version="3.1")
     work = ET.SubElement(score, "work")
@@ -492,13 +498,15 @@ def _build_drum_musicxml(
             notation = ET.SubElement(n_el, "notations")
             ET.SubElement(notation, "tuplet", type="start" if position % 3 == 0 else "stop", number="1")
 
-    def append_voice(measure, hits_by_step: Dict[int, set], voice_number: int, stem: str):
+    def append_voice(measure, hits_by_step: Dict[int, set], voice_number: int, stem: str, local_grid: int):
+        measure_steps = 4 * local_grid
+        scale = subdivisions // local_grid
         positions = sorted(hits_by_step)
         position = 0
         while position < measure_steps:
             following = next((step for step in positions if step > position), measure_steps)
             span = following - position
-            if subdivisions == 12:
+            if local_grid == 12:
                 # Explicit 32nd-note triplets: three slots occupy one sixteenth.
                 dur_steps, note_type, dot_flag = 1, "32nd", None
             else:
@@ -508,12 +516,12 @@ def _build_drum_musicxml(
             if not hits:
                 n_el = ET.SubElement(measure, "note")
                 ET.SubElement(n_el, "rest")
-                ET.SubElement(n_el, "duration").text = str(dur_steps)
+                ET.SubElement(n_el, "duration").text = str(dur_steps * scale)
                 ET.SubElement(n_el, "voice").text = str(voice_number)
                 ET.SubElement(n_el, "type").text = note_type
                 if dot_flag:
                     ET.SubElement(n_el, "dot")
-                if subdivisions == 12:
+                if local_grid == 12:
                     add_triplet_time(n_el)
                     add_triplet_group(n_el, position)
             else:
@@ -526,24 +534,25 @@ def _build_drum_musicxml(
                     unp = ET.SubElement(n_el, "unpitched")
                     ET.SubElement(unp, "display-step").text = step
                     ET.SubElement(unp, "display-octave").text = octave
-                    ET.SubElement(n_el, "duration").text = str(dur_steps)
+                    ET.SubElement(n_el, "duration").text = str(dur_steps * scale)
                     ET.SubElement(n_el, "instrument", id=inst_id)
                     ET.SubElement(n_el, "voice").text = str(voice_number)
                     ET.SubElement(n_el, "type").text = note_type
                     if dot_flag:
                         ET.SubElement(n_el, "dot")
-                    if subdivisions == 12:
+                    if local_grid == 12:
                         add_triplet_time(n_el)
                     ET.SubElement(n_el, "stem").text = stem
                     head = ET.SubElement(n_el, "notehead")
                     head.text = nhead
                     if piece == "snare_ghost":
                         head.set("parentheses", "yes")
-                    if subdivisions == 12 and idx_h == 0:
+                    if local_grid == 12 and idx_h == 0:
                         add_triplet_group(n_el, position)
             position += dur_steps
 
     for m_idx, events in enumerate(measures_events):
+        local_grid = measure_grids[m_idx]
         measure = ET.SubElement(part, "measure", number=str(m_idx + 1))
         if m_idx == 0:
             attrs = ET.SubElement(measure, "attributes")
@@ -582,13 +591,13 @@ def _build_drum_musicxml(
             position += dur_steps
 
         if cymbals:
-            append_voice(measure, cymbals, 1, "up")
+            append_voice(measure, cymbals, 1, "up", local_grid)
             if kit:
                 backup = ET.SubElement(measure, "backup")
-                ET.SubElement(backup, "duration").text = str(measure_steps)
-                append_voice(measure, kit, 2, "down")
+                ET.SubElement(backup, "duration").text = str(4 * subdivisions)
+                append_voice(measure, kit, 2, "down", local_grid)
         else:
-            append_voice(measure, kit, 1, "down")
+            append_voice(measure, kit, 1, "down", local_grid)
 
     rough = ET.tostring(score, encoding="utf-8")
     parsed = minidom.parseString(rough)
@@ -630,7 +639,7 @@ def _write_triplet_drum_midi(path, bpm, measures_events):
         f.write(b"MTrk" + struct.pack(">I", len(track)) + track)
 
 
-def _choose_research_score_grid(drum_events, origin, bpm):
+def _choose_research_score_grid(drum_events, origin, bpm, min_onsets=32):
     """Conservative track-wide opt-in heuristic, not a genre classifier.
 
     Prefer the straight grid unless a substantial fraction of distinct
@@ -639,7 +648,7 @@ def _choose_research_score_grid(drum_events, origin, bpm):
     beat = 60.0 / bpm
     onsets = sorted({round(float(t), 3) for times in drum_events.values() for t in times
                      if math.isfinite(float(t)) and float(t) >= origin})
-    if len(onsets) < 32:
+    if len(onsets) < min_onsets:
         return 4
     improved = 0
     recovered = 0
@@ -657,6 +666,22 @@ def _choose_research_score_grid(drum_events, origin, bpm):
     # recovers a meaningful share of onsets outside the timing budget.
     # The complexity penalty is fixed, independent of genre and annotation.
     return 12 if improved / len(onsets) >= .25 or recovered / len(onsets) >= .15 else 4
+
+
+def _choose_research_measure_grids(drum_events, origin, bpm, total_measures):
+    """Select local grids without annotations; keep a fixed track tempo and phase."""
+    bar_seconds = 240.0 / bpm
+    by_measure = [{} for _ in range(total_measures)]
+    for piece, times in drum_events.items():
+        for t in times:
+            t = float(t)
+            if math.isfinite(t) and origin <= t < origin + total_measures * bar_seconds:
+                idx = min(total_measures - 1, int((t - origin) / bar_seconds))
+                by_measure[idx].setdefault(piece, []).append(t)
+    # Eight distinct onsets provide a small minimum for a four-beat measure.
+    # Reuse the track-wide timing-budget heuristic, not reference annotations.
+    return [_choose_research_score_grid(events, origin, bpm, min_onsets=8)
+            for events in by_measure]
 
 
 def transcribe_drums_and_lyrics(
@@ -694,13 +719,15 @@ def transcribe_drums_and_lyrics(
     )
     grid_origin = first_drum_beat_origin(y, sr, bpm, beat_times, drum_events)
     requested = os.environ.get("DRUMSCRIBE_SCORE_GRID", "4") if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" else "4"
-    subdivisions = _choose_research_score_grid(drum_events, grid_origin, bpm) if requested == "auto" else (12 if requested == "12" else 4)
-    measure_steps = 4 * subdivisions
+    adaptive = requested == "adaptive"
+    subdivisions = _choose_research_score_grid(drum_events, grid_origin, bpm) if requested == "auto" else (12 if requested in ("12", "adaptive") else 4)
     sec_per_step = sec_per_beat / subdivisions
 
     effective_duration = max(sec_per_measure, duration_sec - grid_origin)
     total_measures = max(1, int(math.ceil(effective_duration / sec_per_measure)))
-    total_steps = total_measures * measure_steps
+    measure_grids = (_choose_research_measure_grids(drum_events, grid_origin, bpm, total_measures)
+                     if adaptive else [subdivisions] * total_measures)
+    total_steps = total_measures * 4 * subdivisions
 
     grid: Dict[int, set] = {}
 
@@ -708,7 +735,14 @@ def transcribe_drums_and_lyrics(
         for t in times:
             if t < grid_origin - 0.05:
                 continue
-            step = int(round((t - grid_origin) / sec_per_step))
+            if adaptive:
+                if not math.isfinite(float(t)):
+                    continue
+                idx = min(total_measures - 1, max(0, int((t - grid_origin) / sec_per_measure)))
+                local_grid = measure_grids[idx]
+                step = int(round((t - grid_origin) / (sec_per_beat / local_grid))) * (subdivisions // local_grid)
+            else:
+                step = int(round((t - grid_origin) / sec_per_step))
             if 0 <= step < total_steps:
                 score_piece = "snare_ghost" if piece == "snare" and t in ghost_snare_times else piece
                 grid.setdefault(step, set()).add(score_piece)
@@ -760,19 +794,22 @@ def transcribe_drums_and_lyrics(
             m_midi.insert(0.0, meter.TimeSignature("4/4"))
             m_midi.insert(0.0, tempo.MetronomeMark(number=bpm))
 
-        base_step = m_idx * measure_steps
+        local_grid = measure_grids[m_idx]
+        measure_steps = 4 * local_grid
+        scale = subdivisions // local_grid
+        base_step = m_idx * 4 * subdivisions
         step_offset = 0
         m_events: List[tuple[int, set]] = []
 
         while step_offset < measure_steps:
-            abs_step = base_step + step_offset
+            abs_step = base_step + step_offset * scale
             hits = grid.get(abs_step, set())
 
             span = 1
-            while (step_offset + span) < measure_steps and not grid.get(base_step + step_offset + span):
+            while (step_offset + span) < measure_steps and not grid.get(base_step + (step_offset + span) * scale):
                 span += 1
 
-            if subdivisions == 12:
+            if local_grid == 12:
                 dur_steps = 1
             elif span >= 8 and (step_offset % 8 == 0):
                 dur_steps = 8
@@ -806,14 +843,17 @@ def transcribe_drums_and_lyrics(
     if subdivisions == 4:
         midi_score.append(midi_part)
 
-    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin, subdivisions=subdivisions)
+    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin, subdivisions=subdivisions, measure_grids=measure_grids)
     xml_path = os.path.join(job_dir, "partitura_bateria.musicxml")
     with open(xml_path, "w", encoding="utf-8") as f:
         f.write(xml_content)
 
     mid_path = os.path.join(job_dir, "partitura_bateria.mid")
     if subdivisions == 12:
-        _write_triplet_drum_midi(mid_path, bpm, measures_events)
+        # Common 12-slot clock even when a measure uses straight notation.
+        midi_events = [[(duration * (12 // local_grid), hits) for duration, hits in events]
+                       for events, local_grid in zip(measures_events, measure_grids)]
+        _write_triplet_drum_midi(mid_path, bpm, midi_events)
     else:
         midi_score.write("midi", fp=mid_path)
 

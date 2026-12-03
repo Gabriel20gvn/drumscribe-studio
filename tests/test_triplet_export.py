@@ -8,7 +8,7 @@ import numpy as np
 from music21 import midi
 import xml.etree.ElementTree as ET
 from benchmark_pipeline import events_from_score
-from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid
+from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid, _choose_research_measure_grids
 
 class TripletExportTests(unittest.TestCase):
     def test_default_is_legacy_four(self):
@@ -110,3 +110,53 @@ class TripletExportTests(unittest.TestCase):
         self.assertEqual(_choose_research_score_grid({"kick":sparse}, origin, 110), 4)
         # Simultaneous hits must not artificially increase evidence.
         self.assertEqual(_choose_research_score_grid({"kick":sparse,"snare":sparse}, origin, 110), 4)
+
+    def test_adaptive_mixed_bars_musicxml_midi_and_boundaries(self):
+        # Straight, triplet, straight: the same fixed beat clock in all bars.
+        events = {"kick":[0.0, 1.99, 4.0], "snare":[2.0+1/24], "tom":[],
+                  "hihat":[i/8 for i in range(16)] +
+                          [2+i/24 for i in range(48)] +
+                          [4+i/8 for i in range(16)], "crash":[3.99]}
+        self.assertEqual(_choose_research_measure_grids(events, 0, 120, 3), [4,12,4])
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"DRUMSCRIBE_RESEARCH_ONLY":"1", "DRUMSCRIBE_SCORE_GRID":"adaptive"}), \
+                 patch("processor.librosa.load", return_value=(np.zeros(22050*6),22050)), \
+                 patch("processor.librosa.get_duration", return_value=6.0), \
+                 patch("processor.librosa.beat.beat_track", return_value=(120, np.array([0,1]))), \
+                 patch("processor.librosa.frames_to_time", return_value=np.array([0.0,.5])), \
+                 patch("processor._refine_bpm_from_beats", return_value=120), \
+                 patch("processor._transcribe_drum_events_adtof", return_value=events), \
+                 patch("processor._detect_ghost_snare_times", return_value=set()), \
+                 patch("processor.first_drum_beat_origin", return_value=0.0):
+                result = transcribe_drums_and_lyrics("unused.wav", None, "mixed", tmp)
+            root = ET.parse(Path(tmp)/result["musicxml"]).getroot()
+            self.assertEqual(root.findtext(".//divisions"), "12")
+            bars = root.findall(".//measure")
+            self.assertEqual([b.find(".//time-modification") is not None for b in bars], [False,True,False])
+            for bar in bars:
+                for voice in {n.findtext("voice") for n in bar.findall("note")}:
+                    notes = [n for n in bar.findall("note") if n.findtext("voice") == voice and n.find("chord") is None]
+                    self.assertEqual(sum(int(n.findtext("duration")) for n in notes), 48)
+            actual = sorted(events_from_score(root, 120, 0))
+            expected = sorted((piece, time if time not in (1.99,3.99) else round(time))
+                              for piece, times in events.items() for time in times)
+            self.assertEqual(len(actual), len(expected))
+            for (ap, at), (ep, et) in zip(actual, expected):
+                self.assertEqual(ap, ep)
+                self.assertAlmostEqual(at, et)
+            mf = midi.MidiFile()
+            mf.open(str(Path(tmp)/result["midi"]))
+            try:
+                mf.read()
+            finally:
+                mf.close()
+            tick = 0
+            notes = []
+            for event in mf.tracks[0].events:
+                if isinstance(event, midi.DeltaTime):
+                    tick += event.time
+                elif event.isNoteOn():
+                    self.assertEqual(event.channel, 10)
+                    notes.append((tick, event.pitch))
+            pitches = {"kick":36,"snare":38,"hihat":42,"crash":49}
+            self.assertEqual(sorted(notes), sorted((round(time*960), pitches[piece]) for piece,time in expected))

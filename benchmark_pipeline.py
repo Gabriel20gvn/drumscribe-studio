@@ -1,6 +1,7 @@
 """Reproducible development benchmark; no network audio or library writes."""
 import argparse
 from collections import Counter
+from fractions import Fraction
 import hashlib
 import importlib.metadata
 import json
@@ -57,23 +58,37 @@ def fixture(path):
 
 def events_from_score(root, bpm, offset):
     mapping = {"P1-I37":"kick","P1-I39":"snare","P1-I43":"hihat","P1-I48":"tom","P1-I50":"crash"}
+    # The research exporter uses 4/4; MusicXML durations are in declared divisions,
+    # not necessarily sixteenth-note ticks. Keep positions exact for tuplets.
     events = []
+    divisions = None
     for i, measure in enumerate(root.findall("./part/measure")):
-        cursor = last = 0
+        cursor = last = Fraction(0)
         for node in measure:
+            if node.tag == "attributes":
+                value = node.findtext("divisions")
+                if value is not None:
+                    divisions = int(value)
+                    if divisions <= 0:
+                        raise ValueError("MusicXML divisions must be positive")
+                continue
+            if node.tag not in ("backup", "forward", "note"):
+                continue
+            if divisions is None:
+                raise ValueError("Missing MusicXML divisions")
             if node.tag == "backup":
-                cursor -= int(node.findtext("duration"))
+                cursor -= Fraction(int(node.findtext("duration")), divisions)
             elif node.tag == "forward":
-                cursor += int(node.findtext("duration"))
+                cursor += Fraction(int(node.findtext("duration")), divisions)
             elif node.tag == "note":
                 chord = node.find("chord") is not None
                 start = last if chord else cursor
                 inst = node.find("instrument")
                 if inst is not None and inst.get("id") in mapping:
-                    events.append((mapping[inst.get("id")], offset+(i*16+start)*60/bpm/4))
+                    events.append((mapping[inst.get("id")], offset+float(i*4+start)*60/bpm))
                 if not chord:
                     last = cursor
-                    cursor += int(node.findtext("duration"))
+                    cursor += Fraction(int(node.findtext("duration")), divisions)
     return events
 
 def compare(expected, actual, tolerance=.10):

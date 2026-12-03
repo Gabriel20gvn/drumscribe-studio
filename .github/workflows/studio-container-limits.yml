@@ -24,6 +24,8 @@ on:
       - 'Dockerfile.studio-research.dockerignore'
       - 'processor.py'
       - 'tests/studio_cgroup.py'
+      - 'benchmark_pipeline.py'
+      - 'tests/test_score_timing.py'
       - 'experiments/structure/studio_worker.py'
       - 'experiments/structure/studio_api.py'
       - 'tests/test_studio_failures.py'
@@ -55,6 +57,7 @@ jobs:
         run: |
           python -m pip install numpy==1.26.4 soundfile==0.13.1 fastapi==0.115.12
           python -m unittest discover -s tests -p test_studio_failures.py -v
+          python -m unittest discover -s tests -p test_score_timing.py -v
           case "$STUDIO_FIXTURE_KIND" in
             gospel|gospel-long) track=Gospel; audio_sha=710052e6d696f807f02296492cd0dca4387df999 ;;
             fusionjazz) track=FusionJazz; audio_sha=dc2b338c713da1cd14b163a9f7dd0c9d48954131 ;;

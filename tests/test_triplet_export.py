@@ -94,3 +94,19 @@ class TripletExportTests(unittest.TestCase):
         self.assertEqual(_choose_research_score_grid({"kick":triplets}, origin, bpm), 12)
         self.assertEqual(_choose_research_score_grid({"kick":triplets[:8]}, origin, bpm), 4)
         self.assertEqual(_choose_research_score_grid({"kick":straight,"snare":straight}, origin, bpm), 4)
+
+    def test_auto_grid_timing_budget_and_complexity(self):
+        # At 110 BPM, a 30 ms displacement is below the original
+        # beat-relative improvement threshold, but 12 slots retain
+        # it within the absolute timing budget.
+        beat = 60 / 110
+        origin = .5
+        straight = [origin + i * beat / 4 for i in range(80)]
+        small_jitter = [v + (.012 if i % 2 else -.012) for i, v in enumerate(straight)]
+        displaced = [v + .030 for v in straight]
+        sparse = [v + (.030 if i % 10 == 1 else 0) for i, v in enumerate(straight)]
+        self.assertEqual(_choose_research_score_grid({"kick":small_jitter}, origin, 110), 4)
+        self.assertEqual(_choose_research_score_grid({"kick":displaced}, origin, 110), 12)
+        self.assertEqual(_choose_research_score_grid({"kick":sparse}, origin, 110), 4)
+        # Simultaneous hits must not artificially increase evidence.
+        self.assertEqual(_choose_research_score_grid({"kick":sparse,"snare":sparse}, origin, 110), 4)

@@ -642,13 +642,21 @@ def _choose_research_score_grid(drum_events, origin, bpm):
     if len(onsets) < 32:
         return 4
     improved = 0
+    recovered = 0
+    # Use the same 25 ms temporal-resolution target for every tempo.
+    # These residuals are relative to detector onsets, NOT ground truth.
     for t in onsets:
         q = (t - origin) / beat
         error4 = abs(q - round(q * 4) / 4)
         error12 = abs(q - round(q * 12) / 12)
         if error4 - error12 >= 1 / 24 - 1e-9:
             improved += 1
-    return 12 if improved / len(onsets) >= .25 else 4
+        if error4 * beat > .025 and error12 * beat <= .025 and (error4 - error12) * beat >= .010:
+            recovered += 1
+    # Retain the original rhythm signal; also allow a finer grid when it
+    # recovers a meaningful share of onsets outside the timing budget.
+    # The complexity penalty is fixed, independent of genre and annotation.
+    return 12 if improved / len(onsets) >= .25 or recovered / len(onsets) >= .15 else 4
 
 
 def transcribe_drums_and_lyrics(

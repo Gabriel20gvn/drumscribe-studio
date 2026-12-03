@@ -416,12 +416,19 @@ def _build_drum_musicxml(
     measures_events: List[List[tuple[int, set]]],
     lyrics_by_measure: Dict[int, List[str]],
     audio_offset_seconds: float = 0.0,
+    subdivisions: int = 4,
 ) -> str:
     """
     MusicXML 3.1 com numeração MIDI 1-based (GM MIDI + 1):
     37 = Bumbo (Bass Drum 1), 39 = Caixa (Acoustic Snare),
     43 = Chimbal (Closed Hi-Hat), 48 = Tom (Low-Mid Tom), 50 = Crash (Crash Cymbal 1).
     """
+    if subdivisions not in (4, 12):
+        raise ValueError("Unsupported experimental score grid")
+    measure_steps = 4 * subdivisions
+    for events in measures_events:
+        if any(d <= 0 for d, _ in events) or sum(d for d, _ in events) != measure_steps:
+            raise ValueError("Invalid measure duration for score grid")
     score = ET.Element("score-partwise", version="3.1")
     work = ET.SubElement(score, "work")
     ET.SubElement(work, "work-title").text = title
@@ -473,14 +480,29 @@ def _build_drum_musicxml(
         1:  ("16th", None),
     }
 
+    def add_triplet_time(n_el):
+        tm = ET.SubElement(n_el, "time-modification")
+        ET.SubElement(tm, "actual-notes").text = "3"
+        ET.SubElement(tm, "normal-notes").text = "2"
+        ET.SubElement(tm, "normal-type").text = "32nd"
+
+    def add_triplet_group(n_el, position):
+        if position % 3 in (0, 2):
+            notation = ET.SubElement(n_el, "notations")
+            ET.SubElement(notation, "tuplet", type="start" if position % 3 == 0 else "stop", number="1")
+
     def append_voice(measure, hits_by_step: Dict[int, set], voice_number: int, stem: str):
         positions = sorted(hits_by_step)
         position = 0
-        while position < 16:
-            following = next((step for step in positions if step > position), 16)
+        while position < measure_steps:
+            following = next((step for step in positions if step > position), measure_steps)
             span = following - position
-            dur_steps = next(steps for steps in dur_type_map if steps <= span)
-            note_type, dot_flag = dur_type_map[dur_steps]
+            if subdivisions == 12:
+                # Explicit 32nd-note triplets: three slots occupy one sixteenth.
+                dur_steps, note_type, dot_flag = 1, "32nd", None
+            else:
+                dur_steps = next(steps for steps in dur_type_map if steps <= span)
+                note_type, dot_flag = dur_type_map[dur_steps]
             hits = hits_by_step.get(position, set())
             if not hits:
                 n_el = ET.SubElement(measure, "note")
@@ -490,6 +512,9 @@ def _build_drum_musicxml(
                 ET.SubElement(n_el, "type").text = note_type
                 if dot_flag:
                     ET.SubElement(n_el, "dot")
+                if subdivisions == 12:
+                    add_triplet_time(n_el)
+                    add_triplet_group(n_el, position)
             else:
                 ordered = [p for p in ["kick", "snare", "snare_ghost", "tom", "hihat", "crash"] if p in hits]
                 for idx_h, piece in enumerate(ordered):
@@ -506,18 +531,22 @@ def _build_drum_musicxml(
                     ET.SubElement(n_el, "type").text = note_type
                     if dot_flag:
                         ET.SubElement(n_el, "dot")
+                    if subdivisions == 12:
+                        add_triplet_time(n_el)
                     ET.SubElement(n_el, "stem").text = stem
                     head = ET.SubElement(n_el, "notehead")
                     head.text = nhead
                     if piece == "snare_ghost":
                         head.set("parentheses", "yes")
+                    if subdivisions == 12 and idx_h == 0:
+                        add_triplet_group(n_el, position)
             position += dur_steps
 
     for m_idx, events in enumerate(measures_events):
         measure = ET.SubElement(part, "measure", number=str(m_idx + 1))
         if m_idx == 0:
             attrs = ET.SubElement(measure, "attributes")
-            ET.SubElement(attrs, "divisions").text = "4"
+            ET.SubElement(attrs, "divisions").text = str(subdivisions)
             time_el = ET.SubElement(attrs, "time")
             ET.SubElement(time_el, "beats").text = "4"
             ET.SubElement(time_el, "beat-type").text = "4"
@@ -555,7 +584,7 @@ def _build_drum_musicxml(
             append_voice(measure, cymbals, 1, "up")
             if kit:
                 backup = ET.SubElement(measure, "backup")
-                ET.SubElement(backup, "duration").text = "16"
+                ET.SubElement(backup, "duration").text = str(measure_steps)
                 append_voice(measure, kit, 2, "down")
         else:
             append_voice(measure, kit, 1, "down")

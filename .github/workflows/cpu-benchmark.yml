@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/cpu-benchmark.yml'
       - 'benchmark_pipeline.py'
+      - 'processor.py'
+      - 'tests/test_triplet_export.py'
 permissions:
   contents: read
 concurrency:

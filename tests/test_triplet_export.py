@@ -8,7 +8,7 @@ import numpy as np
 from music21 import midi
 import xml.etree.ElementTree as ET
 from benchmark_pipeline import events_from_score
-from processor import _build_drum_musicxml, transcribe_drums_and_lyrics
+from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid
 
 class TripletExportTests(unittest.TestCase):
     def test_default_is_legacy_four(self):
@@ -84,3 +84,13 @@ class TripletExportTests(unittest.TestCase):
                     self.assertEqual(event.channel, 10)
                     notes.append((tick, event.pitch))
             self.assertEqual(sorted(notes), [(0,36),(0,42),(40,38),(1920,36),(2000,49)])
+
+    def test_conservative_auto_grid_without_reference(self):
+        bpm = 120
+        origin = .5
+        straight = [origin + i / 8 for i in range(80)]
+        triplets = [origin + i / 24 for i in range(120)]
+        self.assertEqual(_choose_research_score_grid({"kick":straight}, origin, bpm), 4)
+        self.assertEqual(_choose_research_score_grid({"kick":triplets}, origin, bpm), 12)
+        self.assertEqual(_choose_research_score_grid({"kick":triplets[:8]}, origin, bpm), 4)
+        self.assertEqual(_choose_research_score_grid({"kick":straight,"snare":straight}, origin, bpm), 4)

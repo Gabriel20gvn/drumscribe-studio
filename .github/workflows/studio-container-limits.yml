@@ -15,7 +15,7 @@ on:
       score_grid:
         description: 'Experimental subdivisions per quarter note'
         type: choice
-        options: ['4', '12']
+        options: ['4', '12', 'auto']
         default: '4'
       lazy_models:
         description: 'Load models sequentially'
@@ -48,7 +48,7 @@ jobs:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'gospel' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
-      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && '12' || inputs.score_grid || '4' }}
+      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && 'auto' || inputs.score_grid || '4' }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -218,7 +218,9 @@ jobs:
           expected=[(labels[label],float(t)) for t,label in rows]
           beats=[float(t) for t,_ in verified("reference-beats.txt",beat_sha)]
           root=ET.parse("studio-results/score.musicxml").getroot()
-          assert root.findtext(".//divisions")==os.environ["DRUMSCRIBE_SCORE_GRID"], "Requested grid not exported"
+          requested_grid=os.environ["DRUMSCRIBE_SCORE_GRID"]
+          exported_grid=root.findtext(".//divisions")
+          assert exported_grid in ("4","12") and (requested_grid=="auto" or exported_grid==requested_grid), "Requested grid not exported"
           offset=float(root.findtext(".//miscellaneous-field[@name='drumscribe-audio-offset-seconds']"))
           p=Path("studio-results/report.json")
           report=json.loads(p.read_text())
@@ -275,6 +277,8 @@ jobs:
                   entry["metrics"][str(tolerance)]={"matched":matched,"f1":2*matched/(len(candidate)+len(expected)),"per_class":scores}
               metrics["quantization_candidates"][str(subdivisions)]=entry
           metrics["quantization_warning"]="Offline fixed-grid simulation using detected BPM and origin; not actual MusicXML, MIDI, tuplet engraving or playback validation."
+          metrics["requested_grid"]=requested_grid
+          metrics["exported_grid"]=int(exported_grid)
           report["annotation_comparison"]=metrics
           p.write_text(json.dumps(report,indent=2))
           print("STUDIO_NOTE_METRICS",json.dumps(metrics))

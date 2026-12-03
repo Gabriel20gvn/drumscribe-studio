@@ -630,6 +630,27 @@ def _write_triplet_drum_midi(path, bpm, measures_events):
         f.write(b"MTrk" + struct.pack(">I", len(track)) + track)
 
 
+def _choose_research_score_grid(drum_events, origin, bpm):
+    """Conservative track-wide opt-in heuristic, not a genre classifier.
+
+    Prefer the straight grid unless a substantial fraction of distinct
+    detected onsets benefits from finer timing. No reference annotations.
+    """
+    beat = 60.0 / bpm
+    onsets = sorted({round(float(t), 3) for times in drum_events.values() for t in times
+                     if math.isfinite(float(t)) and float(t) >= origin})
+    if len(onsets) < 32:
+        return 4
+    improved = 0
+    for t in onsets:
+        q = (t - origin) / beat
+        error4 = abs(q - round(q * 4) / 4)
+        error12 = abs(q - round(q * 12) / 12)
+        if error4 - error12 >= 1 / 24 - 1e-9:
+            improved += 1
+    return 12 if improved / len(onsets) >= .25 else 4
+
+
 def transcribe_drums_and_lyrics(
     drums_wav: str,
     vocals_wav: Optional[str],
@@ -654,10 +675,6 @@ def transcribe_drums_and_lyrics(
         bpm = 120.0
 
     sec_per_beat = 60.0 / bpm
-    subdivisions = 12 if (os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" and
-                          os.environ.get("DRUMSCRIBE_SCORE_GRID") == "12") else 4
-    measure_steps = 4 * subdivisions
-    sec_per_step = sec_per_beat / subdivisions
     sec_per_measure = sec_per_beat * 4.0
 
     drum_events = _transcribe_drum_events_adtof(drums_wav, job_dir, preloaded_models[1] if preloaded_models is not None else None)
@@ -668,6 +685,10 @@ def transcribe_drums_and_lyrics(
         y, sr, drum_events["snare"], drum_events["crash"]
     )
     grid_origin = first_drum_beat_origin(y, sr, bpm, beat_times, drum_events)
+    requested = os.environ.get("DRUMSCRIBE_SCORE_GRID", "4") if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" else "4"
+    subdivisions = _choose_research_score_grid(drum_events, grid_origin, bpm) if requested == "auto" else (12 if requested == "12" else 4)
+    measure_steps = 4 * subdivisions
+    sec_per_step = sec_per_beat / subdivisions
 
     effective_duration = max(sec_per_measure, duration_sec - grid_origin)
     total_measures = max(1, int(math.ceil(effective_duration / sec_per_measure)))

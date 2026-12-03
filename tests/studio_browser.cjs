@@ -34,7 +34,9 @@ const fs=require("node:fs");
   assert.equal(await page.evaluate(()=>remote.revision),1);
   assert.equal(await page.locator("#staff .staff-section").count(),s.measures);
   const score=await (await ctx.request.get(origin+"/api/section-library/"+s.id+"/score")).body();
-  const triplet=process.env.DRUMSCRIBE_SCORE_GRID==="12";
+  const exportedGrid=score.toString("utf8").match(/<divisions>\s*(\d+)\s*<\/divisions>/)?.[1];
+  assert.ok(["4","12"].includes(exportedGrid));
+  const triplet=exportedGrid==="12";
   if(triplet){
    const details=await page.evaluate(bytes=>{
     const data=new Uint8Array(bytes);

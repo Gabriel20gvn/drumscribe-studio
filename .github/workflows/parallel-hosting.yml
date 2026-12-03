@@ -1,0 +1,55 @@
+name: DrumScribe parallel hosting local package validation
+on:
+  push:
+    branches: [test/parallel-hosting]
+    paths:
+      - '.github/workflows/parallel-hosting.yml'
+      - 'compose.studio-research.yml'
+      - 'Dockerfile.studio-research'
+      - 'Dockerfile.studio-research.dockerignore'
+      - 'processor.py'
+      - 'experiments/structure/**'
+      - 'tests/studio_cgroup.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-package:
+    if: github.ref == 'refs/heads/test/parallel-hosting'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: drumscribe-hosting-ci
+      STUDIO_MEMORY_GIB: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate local Compose package
+        run: |
+          export DRUMSCRIBE_USER=ci-user
+          export DRUMSCRIBE_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+          echo "::add-mask::$DRUMSCRIBE_PASSWORD"
+          compose() { docker compose -f compose.studio-research.yml "$@"; }
+          trap 'compose down -v --remove-orphans' EXIT
+          compose config --quiet
+          compose up -d --build
+          ready() {
+            for i in $(seq 1 60); do
+              if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" http://127.0.0.1:8765/api/studio -o /dev/null; then return 0; fi
+              sleep 1
+            done
+            return 1
+          }
+          ready
+          test "$(compose exec -T studio id -u)" = 10001
+          test "$(compose port studio 8765)" = "127.0.0.1:8765"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/studio)" = 401
+          compose exec -T -e STUDIO_MEMORY_GIB studio python - < tests/studio_cgroup.py
+          compose exec -T studio sh -c 'printf data-ok > /data/.ci-volume-check; printf cache-ok > /home/drumscribe/.cache/.ci-volume-check'
+          compose up -d --force-recreate --no-deps studio
+          ready
+          test "$(compose exec -T studio cat /data/.ci-volume-check)" = data-ok
+          test "$(compose exec -T studio cat /home/drumscribe/.cache/.ci-volume-check)" = cache-ok
+          compose exec -T -e STUDIO_MEMORY_GIB studio python - < tests/studio_cgroup.py
+          echo "PASS: local package, authentication, cgroup limits and persistent volumes"

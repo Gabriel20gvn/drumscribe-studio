@@ -1,0 +1,29 @@
+# Local noncommercial research only. Never publish this service to the internet.
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: Dockerfile.studio-research
+    init: true
+    cpus: 2.0
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 1024
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      DRUMSCRIBE_USER: "${DRUMSCRIBE_USER:?set a local username}"
+      DRUMSCRIBE_PASSWORD: "${DRUMSCRIBE_PASSWORD:?set a local password}"
+      DRUMSCRIBE_ORIGIN: "http://127.0.0.1:8765"
+      DRUMSCRIBE_RESEARCH_ONLY: "1"
+      DRUMSCRIBE_STUDIO_MODE: "split"
+      DRUMSCRIBE_LAZY_MODELS: "1"
+      DRUMSCRIBE_BOUNDED_AUDIO: "1"
+    volumes:
+      - studio-data:/data
+      - model-cache:/home/drumscribe/.cache
+volumes:
+  studio-data:
+  model-cache:

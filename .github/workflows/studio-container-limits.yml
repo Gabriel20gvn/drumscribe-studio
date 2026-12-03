@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 45
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
-      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'gospel' || inputs.fixture || 'gospel' }}
+      STUDIO_FIXTURE_KIND: ${{ github.event_name == 'push' && 'fusionjazz' || inputs.fixture || 'gospel' }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
       DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && 'auto' || inputs.score_grid || '4' }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}

@@ -7,11 +7,14 @@ from pathlib import Path
 import re
 import subprocess
 import time
+from .library_store import timing_from_score, StoreError
 
 COLORS={"intro":"#2563eb","verse":"#15803d","prechorus":"#0e7490","chorus":"#b45309","bridge":"#7e22ce",
         "instrumental":"#c2410c","solo":"#c2410c","outro":"#b91c1c","break":"#475569","unknown":"#64748b"}
 
 def make_record(raw,score,timing):
+    score_bytes=Path(score).read_bytes()
+    timing=timing_from_score(score_bytes,timing)
     segments=raw["segments"]
     bpm,offset,n=timing["bpm"],timing["offset"],timing["measures"]
     if not math.isfinite(bpm) or bpm<=0 or not math.isfinite(offset) or offset<0 or not 1<=n<=10000:
@@ -31,9 +34,14 @@ def make_record(raw,score,timing):
         previous=b
     bars=[]
     span=240/bpm
+    starts=[offset+i*span for i in range(n+1)]
+    if "measureBpms" in timing:
+        starts=[offset]
+        for tempo in timing["measureBpms"]:
+            starts.append(starts[-1]+240/tempo)
     first=0
     for i in range(n):
-        lo,hi=offset+i*span,offset+(i+1)*span
+        lo,hi=starts[i:i+2]
         while first<len(cleaned) and cleaned[first][1]<=lo:
             first+=1
         best=None
@@ -47,7 +55,7 @@ def make_record(raw,score,timing):
                 overlap=amount
         bars.append({"measure":i+1,"label":best[0] if best else "unknown",
           "segmentId":best[1] if best else None,"source":"suggestion" if best else "unclassified"})
-    return {"version":2,"fingerprint":hashlib.sha256(Path(score).read_bytes()).hexdigest(),
+    return {"version":2,"fingerprint":hashlib.sha256(score_bytes).hexdigest(),
             "timing":timing,"bars":bars,"palette":dict(COLORS),"enabled":True}
 
 def add_sections(result,job,worker_python,*,research_only=False,timeout=240):
@@ -79,6 +87,6 @@ def add_sections(result,job,worker_python,*,research_only=False,timeout=240):
         temp.replace(out)
         return {"status":"passed","record_file":out.name,"elapsed_seconds":round(time.monotonic()-start,3),
                 "model_report":data,"mapped_bars":len(record["bars"])}
-    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as exc:
+    except (OSError,ValueError,TypeError,KeyError,StoreError,subprocess.SubprocessError) as exc:
         # Preserve generated music even if inference or model availability fails.
         return {"status":"unavailable","error_type":type(exc).__name__,"elapsed_seconds":round(time.monotonic()-start,3)}

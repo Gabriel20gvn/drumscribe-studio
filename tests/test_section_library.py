@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 from experiments.structure.library_store import SectionStore, StoreError, LABELS
 from experiments.structure.library_api import create_app
+from experiments.structure.pipeline_sections import make_record
 
 ORIGIN="http://127.0.0.1:8765"
 AUTH=("test-user","test-password-not-a-real-secret-1234")
@@ -99,6 +100,24 @@ class LibraryTests(unittest.TestCase):
                        '<measure/><measure/><measure/></part></score-partwise>')
         with self.assertRaises(StoreError):
             self.store.item("song-a")
+
+    def test_automatic_sections_follow_variable_tempo_and_persist(self):
+        xml=self.library/"song-a"/"partitura_bateria.musicxml"
+        xml.write_text('<score-partwise><part><measure><direction><sound tempo="120"/></direction></measure>'
+                       '<measure><direction><sound tempo="60"/></direction></measure><measure/>'
+                       '<measure><direction><sound tempo="120"/></direction></measure></part></score-partwise>')
+        before=self.snapshot()
+        raw={"audio_seconds":12.24,"segments":[
+            {"start":.24,"end":2.24,"label":"intro"},
+            {"start":2.24,"end":6.24,"label":"verse"},
+            {"start":6.24,"end":10.24,"label":"chorus"},
+            {"start":10.24,"end":12.24,"label":"outro"}]}
+        record=make_record(raw,xml,self.timing)
+        self.assertEqual(record["timing"]["measureBpms"],[120,60,60,120])
+        self.assertEqual([bar["label"] for bar in record["bars"]],["intro","verse","chorus","outro"])
+        self.assertEqual(self.put(0,record).status_code,200)
+        self.assertEqual(SectionStore(self.library,self.db).get("song-a")["record"],record)
+        self.assertEqual(self.snapshot(),before)
 
     def test_preview_font_allowlist(self):
         root=Path(__file__).resolve().parents[1]

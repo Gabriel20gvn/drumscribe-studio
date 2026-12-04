@@ -17,7 +17,7 @@ import zipfile
 from fastapi import BackgroundTasks, Depends, Request
 from fastapi.responses import FileResponse
 from .studio_memory import MemorySample
-from .library_store import SectionStore,StoreError,require,MAX_XML,MAX_RECORD
+from .library_store import SectionStore,StoreError,require,MAX_XML,MAX_RECORD,timing_from_score
 
 REPO=Path(__file__).resolve().parents[2]
 MAX_UPLOAD=64*1024*1024
@@ -138,8 +138,9 @@ class Studio:
                 try:
                     raw=job/"drumscribe-sections.json"
                     require(raw.stat().st_size<=MAX_RECORD,"Invalid record")
-                    record=self.store.validate(json.loads(raw.read_text()),hashlib.sha256((staged/r["musicxml"]).read_bytes()).hexdigest(),
-                            {"bpm":meta["bpm"],"offset":meta["audio_offset_seconds"],"measures":meta["measures"]})
+                    score_bytes=(staged/r["musicxml"]).read_bytes()
+                    timing=timing_from_score(score_bytes,{"bpm":meta["bpm"],"offset":meta["audio_offset_seconds"],"measures":meta["measures"]})
+                    record=self.store.validate(json.loads(raw.read_text()),hashlib.sha256(score_bytes).hexdigest(),timing)
                 except Exception as exc:
                     section_diagnostic="record_validation:"+type(exc).__name__
                     record=None

@@ -9,7 +9,8 @@ import numpy as np
 from music21 import midi
 import xml.etree.ElementTree as ET
 from benchmark_pipeline import events_from_score
-from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid, _choose_research_measure_grids, _release_pre_whisper_cache, _refine_research_grid_origin
+from drum_timing import BarTempoMap
+from processor import _write_triplet_drum_midi, _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid, _choose_research_measure_grids, _release_pre_whisper_cache, _refine_research_grid_origin
 
 class TripletExportTests(unittest.TestCase):
     def test_default_is_legacy_four(self):
@@ -283,3 +284,57 @@ class TripletExportTests(unittest.TestCase):
                 elif event.isNoteOn():
                     hits.append(tick)
             self.assertEqual(hits, [120*i for i in range(80)])
+
+    def test_bar_clock_roundtrip_and_variable_tempo_exports(self):
+        origin = .25
+        periods = [.50, .52, .48, .51]
+        beats = [origin]
+        for period in periods:
+            for _ in range(4):
+                beats.append(beats[-1] + period)
+        clock = BarTempoMap.from_tracked_beats(origin, 120, beats)
+        self.assertIsNotNone(clock)
+        self.assertEqual(clock.quarter_microseconds, (500000, 520000, 480000, 510000))
+        for q in [-.5, 0, 3.75, 4, 7.5, 8, 12, 16, 17]:
+            self.assertAlmostEqual(clock.quarter_at(clock.seconds_at(q)), q)
+        self.assertAlmostEqual(clock.seconds_at(8), beats[8])
+        self.assertGreater(abs(clock.seconds_at(8) - (origin+8*.5)), .05)
+        self.assertIsNone(BarTempoMap.from_tracked_beats(origin, 120, beats[:8]))
+        self.assertIsNone(BarTempoMap.from_tracked_beats(origin, 120, beats[:6]+beats[7:]))
+        self.assertIsNone(BarTempoMap.from_tracked_beats(origin+0.2, 120, beats))
+
+        bars = [[(12, {"kick"}), (36, set())],
+                [(6, set()), (6, {"kick"}), (36, set())],
+                [(24, set()), (12, {"kick"}), (12, set())],
+                [(36, set()), (12, {"kick"})]]
+        root = ET.fromstring(_build_drum_musicxml("variable", 120, bars, {}, origin,
+                            subdivisions=12, measure_bpms=clock.bpms))
+        expected = [clock.seconds_at(q) for q in (0, 4.5, 10, 15)]
+        actual = [at for piece, at in events_from_score(root, 120, origin)]
+        self.assertEqual(len(actual), len(expected))
+        for a, e in zip(actual, expected):
+            self.assertAlmostEqual(a, e, places=6)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "variable.mid")
+            _write_triplet_drum_midi(path, 120, bars, measure_bpms=clock.bpms)
+            mf = midi.MidiFile()
+            mf.open(path)
+            try:
+                mf.read()
+            finally:
+                mf.close()
+            previous = 0
+            seconds = origin
+            period = .5
+            actual = []
+            for event in mf.tracks[0].events:
+                if isinstance(event, midi.DeltaTime):
+                    seconds += event.time / mf.ticksPerQuarterNote * period
+                    previous += event.time
+                elif event.type == midi.MetaEvents.SET_TEMPO:
+                    period = int.from_bytes(event.data, "big") / 1_000_000
+                elif event.isNoteOn():
+                    actual.append(seconds)
+            self.assertEqual(len(actual), len(expected))
+            for a, e in zip(actual, expected):
+                self.assertAlmostEqual(a, e, places=6)

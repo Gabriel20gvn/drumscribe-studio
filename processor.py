@@ -419,6 +419,7 @@ def _build_drum_musicxml(
     audio_offset_seconds: float = 0.0,
     subdivisions: int = 4,
     measure_grids=None,
+    measure_bpms=None,
 ) -> str:
     """
     MusicXML 3.1 com numeração MIDI 1-based (GM MIDI + 1):
@@ -427,6 +428,10 @@ def _build_drum_musicxml(
     """
     if subdivisions not in (4, 12):
         raise ValueError("Unsupported experimental score grid")
+    if measure_bpms is not None and (len(measure_bpms) != len(measures_events) or any(
+        not math.isfinite(v) or v <= 0 for v in measure_bpms
+    )):
+        raise ValueError("Invalid per-measure tempo")
     if measure_grids is None:
         measure_grids = [subdivisions] * len(measures_events)
     if len(measure_grids) != len(measures_events) or any(
@@ -564,12 +569,14 @@ def _build_drum_musicxml(
             ET.SubElement(clef_el, "sign").text = "percussion"
             ET.SubElement(clef_el, "line").text = "2"
 
+        if m_idx == 0 or (measure_bpms is not None and measure_bpms[m_idx] != measure_bpms[m_idx-1]):
+            bar_bpm = bpm if measure_bpms is None else measure_bpms[m_idx]
             direction = ET.SubElement(measure, "direction", placement="above")
             dir_type = ET.SubElement(direction, "direction-type")
             metronome = ET.SubElement(dir_type, "metronome")
             ET.SubElement(metronome, "beat-unit").text = "quarter"
-            ET.SubElement(metronome, "per-minute").text = str(bpm)
-            ET.SubElement(direction, "sound", tempo=str(bpm))
+            ET.SubElement(metronome, "per-minute").text = str(bar_bpm)
+            ET.SubElement(direction, "sound", tempo=str(bar_bpm))
 
         if m_idx in lyrics_by_measure and lyrics_by_measure[m_idx]:
             frase = " ".join(lyrics_by_measure[m_idx])
@@ -604,7 +611,7 @@ def _build_drum_musicxml(
     return parsed.toprettyxml(indent="  ", encoding="utf-8").decode("utf-8")
 
 
-def _write_triplet_drum_midi(path, bpm, measures_events):
+def _write_triplet_drum_midi(path, bpm, measures_events, measure_bpms=None):
     """Research-only MIDI: exact 1/12-quarter ticks, GM percussion channel 10."""
     ppq = 480
     ticks_per_slot = ppq // 12
@@ -618,11 +625,19 @@ def _write_triplet_drum_midi(path, bpm, measures_events):
             result.append((value & 127) | 128)
         return bytes(reversed(result))
 
-    track = bytearray(b"\x00\xff\x51\x03" + round(60_000_000 / bpm).to_bytes(3, "big"))
+    if measure_bpms is not None and (len(measure_bpms) != len(measures_events) or any(
+        not math.isfinite(v) or v <= 0 or not 1 <= round(60_000_000 / v) <= 0xffffff
+        for v in measure_bpms
+    )):
+        raise ValueError("Invalid per-measure MIDI tempo")
+    initial_bpm = bpm if measure_bpms is None else measure_bpms[0]
+    track = bytearray(b"\x00\xff\x51\x03" + round(60_000_000 / initial_bpm).to_bytes(3, "big"))
     track.extend(b"\x00\xff\x58\x04\x04\x02\x18\x08")
     timeline = []
     position = 0
-    for events in measures_events:
+    for i, events in enumerate(measures_events):
+        if i and measure_bpms is not None and measure_bpms[i] != measure_bpms[i-1]:
+            timeline.append((position, -1, round(60_000_000 / measure_bpms[i])))
         for duration, hits in events:
             for key in sorted({pitch[piece] for piece in hits}):
                 timeline.append((position, 1, key))
@@ -631,7 +646,10 @@ def _write_triplet_drum_midi(path, bpm, measures_events):
     previous = 0
     for tick, on, key in sorted(timeline):
         track.extend(vlq(tick - previous))
-        track.extend(bytes((0x99 if on else 0x89, key, 80 if on else 0)))
+        if on == -1:
+            track.extend(b"\xff\x51\x03" + key.to_bytes(3, "big"))
+        else:
+            track.extend(bytes((0x99 if on else 0x89, key, 80 if on else 0)))
         previous = tick
     track.extend(vlq(position - previous) + b"\xff\x2f\x00")
     with open(path, "wb") as f:

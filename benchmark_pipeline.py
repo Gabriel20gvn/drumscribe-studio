@@ -62,7 +62,15 @@ def events_from_score(root, bpm, offset):
     # not necessarily sixteenth-note ticks. Keep positions exact for tuplets.
     events = []
     divisions = None
-    for i, measure in enumerate(root.findall("./part/measure")):
+    measure_start = offset
+    bar_bpm = bpm
+    for measure in root.findall("./part/measure"):
+        # The research exporter emits tempo changes at bar starts only.
+        for sound in measure.findall("direction/sound"):
+            if sound.get("tempo") is not None:
+                bar_bpm = float(sound.get("tempo"))
+                if not np.isfinite(bar_bpm) or bar_bpm <= 0:
+                    raise ValueError("Invalid MusicXML tempo")
         cursor = last = Fraction(0)
         for node in measure:
             if node.tag == "attributes":
@@ -85,10 +93,11 @@ def events_from_score(root, bpm, offset):
                 start = last if chord else cursor
                 inst = node.find("instrument")
                 if inst is not None and inst.get("id") in mapping:
-                    events.append((mapping[inst.get("id")], offset+float(i*4+start)*60/bpm))
+                    events.append((mapping[inst.get("id")], measure_start+float(start)*60/bar_bpm))
                 if not chord:
                     last = cursor
                     cursor += Fraction(int(node.findtext("duration")), divisions)
+        measure_start += 240/bar_bpm
     return events
 
 def compare(expected, actual, tolerance=.10):

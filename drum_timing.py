@@ -1,5 +1,8 @@
 """Find the first audible drum beat before the model's first detected hit."""
 
+from bisect import bisect_right
+import math
+
 import numpy as np
 
 
@@ -45,3 +48,66 @@ def first_drum_beat_origin(y, sr, bpm, beat_times, drum_events):
         if after >= 0.18 * reference and after >= 2.5 * before and after - before >= 0.10 * reference:
             return float(t)
     return base
+
+
+class BarTempoMap:
+    """Experimental 4/4 clock with constant tempo inside each bar.
+
+    Store integer microseconds per quarter so the MIDI tempo representation
+    and the forward/inverse audio-time mapping share a single clock.
+    This is not yet used by the live pipeline or the section player.
+    """
+    def __init__(self, origin, quarter_microseconds):
+        self.origin = float(origin)
+        self.quarter_microseconds = tuple(quarter_microseconds)
+        if not math.isfinite(self.origin) or self.origin < 0 or not self.quarter_microseconds:
+            raise ValueError("Invalid bar clock")
+        if any(not isinstance(q, int) or not 1 <= q <= 0xffffff
+               for q in self.quarter_microseconds):
+            raise ValueError("Invalid MIDI tempo")
+        starts = [self.origin]
+        for q in self.quarter_microseconds:
+            starts.append(starts[-1] + 4 * q / 1_000_000)
+        self.starts = tuple(starts)
+
+    @property
+    def bpms(self):
+        return tuple(60_000_000 / q for q in self.quarter_microseconds)
+
+    @classmethod
+    def from_tracked_beats(cls, origin, bpm, beat_times):
+        """Return a candidate only for reliably contiguous beat tracks.
+
+        Preserve the existing first-bar phase. Use four observed quarter
+        intervals per bar; reject missing beats, octave errors and sparse
+        tracks instead of inventing tempo changes. No annotated references.
+        """
+        if not math.isfinite(origin) or origin < 0 or not math.isfinite(bpm) or bpm <= 0:
+            return None
+        beats = [float(x) for x in beat_times]
+        if len(beats) < 13 or any(not math.isfinite(x) for x in beats):
+            return None
+        nominal = 60 / bpm
+        anchor = min(range(len(beats)), key=lambda i: abs(beats[i] - origin))
+        if abs(beats[anchor] - origin) > .2 * nominal:
+            return None
+        observed = beats[anchor:]
+        bars = (len(observed) - 1) // 4
+        if bars < 3:
+            return None
+        intervals = [v - u for u, v in zip(observed, observed[1:])]
+        if any(not .8 * nominal <= delta <= 1.2 * nominal for delta in intervals):
+            return None
+        periods = [round((observed[4*i+4] - observed[4*i]) * 250_000)
+                   for i in range(bars)]
+        if any(not 1 <= q <= 0xffffff for q in periods):
+            return None
+        return cls(origin, periods)
+
+    def seconds_at(self, quarter):
+        bar = max(0, min(len(self.quarter_microseconds)-1, math.floor(quarter / 4)))
+        return self.starts[bar] + (quarter - 4*bar) * self.quarter_microseconds[bar] / 1_000_000
+
+    def quarter_at(self, seconds):
+        bar = max(0, min(len(self.quarter_microseconds)-1, bisect_right(self.starts, seconds)-1))
+        return 4*bar + (seconds-self.starts[bar]) * 1_000_000 / self.quarter_microseconds[bar]

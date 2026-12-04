@@ -48,3 +48,22 @@ test("record validation binds palette and bars to exact score fingerprint",()=>{
  assert.throws(()=>validateRecord({...record,palette:{...defaults(),intro:"red"}},fingerprint,timing));
  assert.throws(()=>validateRecord({...record,bars:bars.map((b,i)=>i===0?{...b,label:"constructor"}:b)},fingerprint,timing));
 });
+
+test("variable bar clock drives section overlap and audio navigation",()=>{
+ const {barBoundaries,barAtTime,defaults,validateRecord}=require("../experiments/structure/sections.js");
+ const meta={bpm:120,offset:.25,measures:3,measureBpms:[120,100,150]};
+ const starts=barBoundaries(meta);
+ assert.deepEqual(starts,[.25,2.25,4.65,6.25]);
+ assert.equal(barAtTime(starts,0),0);
+ assert.equal(barAtTime(starts,4.5),1);
+ assert.equal(barAtTime(starts,starts[2]),2);
+ assert.equal(barAtTime(starts,100),2);
+ const bars=mapSegments([{start:.25,end:4.65,label:"verse"},{start:4.65,end:6.25,label:"chorus"}],meta);
+ assert.deepEqual(bars.map(b=>b.label),["verse","verse","chorus"]);
+ const fingerprint="a".repeat(64);
+ const record={version:2,fingerprint,timing:meta,bars,palette:defaults(),enabled:true};
+ assert.deepEqual(validateRecord(record,fingerprint,meta),record);
+ assert.throws(()=>validateRecord(record,fingerprint,{...meta,measureBpms:[120,120,150]}));
+ assert.throws(()=>barBoundaries({...meta,measureBpms:[120,0,150]}));
+ assert.throws(()=>barBoundaries({...meta,measureBpms:[120]}));
+});

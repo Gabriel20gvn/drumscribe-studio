@@ -24,6 +24,9 @@ on:
   push:
     branches: [test/actions-cpu-smoke]
     paths:
+      - 'experiments/structure/sections.js'
+      - 'experiments/structure/index.html'
+      - 'tests/structure_sections.test.cjs'
       - '.github/workflows/studio-container-limits.yml'
       - 'Dockerfile.studio-research'
       - 'Dockerfile.studio-research.dockerignore'
@@ -65,6 +68,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify section timing clock
+        run: node --test tests/structure_sections.test.cjs
       - name: Build isolated CPU research image
         run: docker build -f Dockerfile.studio-research -t drumscribe-studio-ci .
       - name: Prepare licensed fixture and browser

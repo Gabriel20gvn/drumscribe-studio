@@ -12,10 +12,29 @@
     const key = String(value || "").toLowerCase().replace(/[\s_-]/g, "");
     return Object.prototype.hasOwnProperty.call(TYPES, key) ? key : "unknown";
   }
-  function mapSegments(segments, {bpm, offset=0, measures}) {
+  function barBoundaries({bpm, offset=0, measures, measureBpms}) {
     if (!Number.isFinite(bpm) || bpm <= 0 || !Number.isFinite(offset) || offset < 0 ||
         !Number.isSafeInteger(measures) || measures < 1 || measures > 10000)
       throw new Error("Tempo ou quantidade de compassos inválidos");
+    if (measureBpms === undefined) return Array.from({length:measures+1},(_,i)=>offset+i*(240/bpm));
+    if (!Array.isArray(measureBpms) || measureBpms.length!==measures ||
+        measureBpms.some(v=>!Number.isFinite(v)||v<=0)) throw Error("Mapa de andamento inválido");
+    const starts=[offset];
+    for(const v of measureBpms) {
+      const end=starts[starts.length-1]+240/v;
+      if(!Number.isFinite(end)||end<=starts[starts.length-1]) throw Error("Mapa de andamento inválido");
+      starts.push(end);
+    }
+    return starts;
+  }
+  function barAtTime(starts, seconds) {
+    let lo=0, hi=starts.length-1;
+    while(lo+1<hi){const mid=(lo+hi)>>1;if(starts[mid]<=seconds)lo=mid;else hi=mid;}
+    return lo;
+  }
+  function mapSegments(segments, timing) {
+    const starts=barBoundaries(timing);
+    const measures=timing.measures;
     if (!Array.isArray(segments) || segments.length > 10000)
       throw new Error("Seções inválidas");
     let previousEnd = 0;
@@ -26,10 +45,9 @@
       previousEnd = s.end;
       return {start:s.start,end:s.end,label:label(s.label),segmentId:i+1};
     });
-    const seconds = 240/bpm;
     let first = 0;
     return Array.from({length:measures},(_,i)=>{
-      const start = offset+i*seconds, end = start+seconds;
+      const start = starts[i], end = starts[i+1];
       while (first<cleaned.length && cleaned[first].end<=start) first++;
       let best = null, overlap = 0;
       for (let j=first;j<cleaned.length && cleaned[j].start<end;j++) {
@@ -63,6 +81,8 @@
     if (!data.timing||data.timing.bpm!==timing.bpm||data.timing.offset!==timing.offset||
       data.timing.measures!==timing.measures||!Array.isArray(data.bars)||data.bars.length!==timing.measures)
       throw Error("Tempos ou compassos incompatíveis");
+    const savedStarts=barBoundaries(data.timing), currentStarts=barBoundaries(timing);
+    if(savedStarts.some((v,i)=>Math.abs(v-currentStarts[i])>1e-9)) throw Error("Mapa de andamento incompatível");
     if(typeof data.enabled!=="boolean")throw Error("Preferência de cores inválida");
     const bars=data.bars.map((b,i)=>{
       if(!b||b.measure!==i+1||!Object.hasOwn(TYPES,b.label)||!["suggestion","manual","unclassified"].includes(b.source)||
@@ -87,7 +107,7 @@
       card.querySelector(".drum-grid-heading")?.append(tag);
     });
   }
-  const api={TYPES,mapSegments,editRange,annotateGrid,defaults,validatePalette,validateRecord};
+  const api={TYPES,barBoundaries,barAtTime,mapSegments,editRange,annotateGrid,defaults,validatePalette,validateRecord};
   if (typeof module!=="undefined" && module.exports) module.exports=api;
   else root.DrumSections=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

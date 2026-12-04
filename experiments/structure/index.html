@@ -51,7 +51,7 @@ body{background:#0a101b;color:var(--ink);padding:0;font-size:14px}main{max-width
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const {TYPES,mapSegments,editRange,annotateGrid,defaults,validateRecord}=DrumSections;
+const {TYPES,barBoundaries,barAtTime,mapSegments,editRange,annotateGrid,defaults,validateRecord}=DrumSections;
 let score=[], marks=[], rendered, timing={bpm:120,offset:.24,measures:32};
 let api=null, audioUrl=null, activeBar=-1, renderReady=false;
 let fingerprint=null,palette=defaults(),loadingId=0;
@@ -224,7 +224,7 @@ function redraw(){
 }
 function goTo(i,seek=true){
  if(!marks[i])return;
- if(seek&&audio.src){const t=timing.offset+i*240/timing.bpm;if(Number.isFinite(audio.duration))audio.currentTime=Math.min(t,audio.duration)}
+ if(seek&&audio.src){const t=barBoundaries(timing)[i];if(Number.isFinite(audio.duration))audio.currentTime=Math.min(t,audio.duration)}
  activeBar=i;updateCurrent();
  if($("view").value==="grid")rendered.cards[i].card.scrollIntoView({block:"center",behavior:"smooth"});
  else{
@@ -236,7 +236,7 @@ function goTo(i,seek=true){
 $("view").onchange=()=>{const isStaff=$("view").value==="staff";$("staff-shell").hidden=!isStaff;$("grid").hidden=isStaff;if(isStaff)redraw()};
 $("layout").onchange=redraw;$("zoom").onchange=redraw;
 $("audio-file").onchange=()=>{if(audioUrl)URL.revokeObjectURL(audioUrl);const f=$("audio-file").files[0];audioUrl=f?URL.createObjectURL(f):null;if(audioUrl)audio.src=audioUrl;else audio.removeAttribute("src");audio.load();activeBar=-1};
-audio.addEventListener("timeupdate",()=>{if(!marks.length)return;const i=Math.max(0,Math.min(marks.length-1,Math.floor((audio.currentTime-timing.offset)/(240/timing.bpm))));if(i===activeBar)return;if($("follow").checked)goTo(i,false);else{activeBar=i;updateCurrent();StaffSections.positionCursor(staff,api,i)}});
+audio.addEventListener("timeupdate",()=>{if(!marks.length)return;const i=barAtTime(barBoundaries(timing),audio.currentTime);if(i===activeBar)return;if($("follow").checked)goTo(i,false);else{activeBar=i;updateCurrent();StaffSections.positionCursor(staff,api,i)}});
 let resizeTimer;window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(redraw,180)});
 function demoXml(){
  const measures=Array.from({length:32},(_,i)=>'<measure number="'+(i+1)+'">'+(i===0?'<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>percussion</sign></clef></attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>120</per-minute></metronome></direction-type><sound tempo="120"/></direction>':'')+Array.from({length:4},(_,j)=>'<note><unpitched><display-step>'+(j%2?'C':'F')+'</display-step><display-octave>'+(j%2?'5':'4')+'</display-octave></unpitched><duration>4</duration><instrument id="P1-I'+(j%2?'39':'37')+'"/><voice>1</voice><type>quarter</type><stem>down</stem></note>').join("")+'</measure>').join("");

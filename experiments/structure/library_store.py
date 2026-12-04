@@ -4,6 +4,7 @@ import json
 import math
 import re
 import sqlite3
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 LABELS = frozenset(("intro","verse","prechorus","chorus","bridge","instrumental","solo","outro","break","unknown"))
@@ -24,6 +25,44 @@ def require(ok, message, status=400):
 
 def number(value):
     return type(value) in (int,float) and math.isfinite(value)
+
+
+def timing_from_score(data, timing):
+    """Read bar-start tempo changes without rewriting the score or metadata."""
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise StoreError(409, "MusicXML inválido") from exc
+    bars = root.findall("./part/measure")
+    # Preserve legacy metadata-only items and fixed-tempo records.
+    if not bars:
+        return timing
+    require(len(bars) == timing["measures"], "Compassos incompatíveis", 409)
+    current = timing["bpm"]
+    bpms = []
+    for bar in bars:
+        seen_music = False
+        for node in bar:
+            if node.tag in ("note", "backup", "forward"):
+                seen_music = True
+            if node.tag != "direction":
+                continue
+            for sound in node.findall("sound"):
+                if "tempo" not in sound.attrib:
+                    continue
+                require(not seen_music and float(node.findtext("offset", "0")) == 0,
+                        "Mudança de andamento fora do início do compasso", 409)
+                current = float(sound.get("tempo"))
+                require(number(current) and current > 0, "Andamento inválido", 409)
+        bpms.append(current)
+    if any(v != bpms[0] for v in bpms):
+        end = timing["offset"]
+        for v in bpms:
+            next_end = end + 240/v
+            require(math.isfinite(next_end) and next_end > end, "Mapa de andamento inválido", 409)
+            end = next_end
+        return {**timing, "measureBpms": bpms}
+    return timing
 
 
 class SectionStore:
@@ -63,7 +102,7 @@ class SectionStore:
             with xml.open("rb") as f:
                 data=f.read(MAX_XML+1)
             require(len(data)<=MAX_XML,"Partitura muito grande")
-            return data,timing,str(meta.get("title") or item_id)[:200]
+            return data,timing_from_score(data,timing),str(meta.get("title") or item_id)[:200]
         except (ValueError,KeyError,TypeError,AttributeError,OSError) as exc:
             raise StoreError(409,"Metadados da biblioteca inválidos") from exc
 

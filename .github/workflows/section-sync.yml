@@ -10,6 +10,7 @@ on:
       - 'experiments/structure/index.html'
       - 'tests/section_library_browser.cjs'
       - 'tests/library_preview_fixture.py'
+      - 'tests/test_section_library.py'
 permissions:
   contents: read
 jobs:
@@ -35,6 +36,8 @@ jobs:
           else
             npx playwright install chromium
           fi
+      - name: Validate library timing and persistence
+        run: python -m unittest discover -s tests -p test_section_library.py -v
       - name: Run two independent browsers against temporary authenticated API
         run: |
           export DRUMSCRIBE_USER=ci-user

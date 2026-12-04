@@ -268,14 +268,38 @@ function fail(e){$("status").textContent=e.message||"Arquivo inválido"}
 $("sample").onclick=sample;
 $("enabled").onchange=()=>{refresh();dirty()};
 $("apply").onclick=()=>{try{marks=editRange(marks,Number($("from").value),Number($("to").value),$("type").value);refresh();dirty();$("status").textContent="Marcações atualizadas; notas preservadas."}catch(e){fail(e)}};
+function readImportedTiming(data,measures){
+ const xml=new DOMParser().parseFromString(new TextDecoder().decode(data),"application/xml");
+ if(xml.querySelector("parsererror"))throw Error("MusicXML inválido");
+ const bars=[...xml.querySelectorAll("score-partwise > part > measure")];
+ if(bars.length!==measures)throw Error("Compassos incompatíveis");
+ const initial=xml.querySelector("per-minute")?.textContent;
+ const bpm=Number(initial ?? bars[0]?.querySelector("direction > sound[tempo]")?.getAttribute("tempo"));
+ const offset=Number([...xml.querySelectorAll("miscellaneous-field")].find(n=>n.getAttribute("name")==="drumscribe-audio-offset-seconds")?.textContent||0);
+ let current=bpm;
+ const measureBpms=bars.map(bar=>{
+  let seenMusic=false;
+  for(const node of bar.children){
+   if(["note","backup","forward"].includes(node.localName))seenMusic=true;
+   if(node.localName!=="direction")continue;
+   for(const sound of [...node.children].filter(el=>el.localName==="sound"&&el.hasAttribute("tempo"))){
+    if(seenMusic||Number(node.querySelector("offset")?.textContent||0)!==0)throw Error("Mudança de andamento fora do início do compasso");
+    current=Number(sound.getAttribute("tempo"));
+    if(!Number.isFinite(current)||current<=0)throw Error("Andamento inválido");
+   }
+  }
+  return current;
+ });
+ const result={bpm,offset,measures};
+ if(measureBpms.some(v=>v!==measureBpms[0]))result.measureBpms=measureBpms;
+ barBoundaries(result);
+ return result;
+}
 $("xml").onchange=async()=>{try{
  const file=$("xml").files[0];if(!file)return;if(file.size>10*1024*1024)throw Error("MusicXML muito grande");
  const data=await file.arrayBuffer(),bars=parseDrumGrid(data);
  if(!bars)throw Error("Partitura incompatível: use MusicXML de bateria em 4/4");
- const xml=new DOMParser().parseFromString(new TextDecoder().decode(data),"application/xml");
- const bpm=Number(xml.querySelector("per-minute")?.textContent);
- const offset=Number([...xml.querySelectorAll("miscellaneous-field")].find(n=>n.getAttribute("name")==="drumscribe-audio-offset-seconds")?.textContent||0);
- if(!await openScore(new Uint8Array(data),bars,{bpm,offset,measures:bars.length},[]))return;
+ if(!await openScore(new Uint8Array(data),bars,readImportedTiming(data,bars.length),[]))return;
  scoreTitle=file.name.replace(/\.(musicxml|xml)$/i,"");updateOverview();
  $("status").textContent="Partitura carregada. Importe um relatório da mesma música ou edite manualmente.";
  }catch(e){fail(e)}};

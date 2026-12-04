@@ -81,6 +81,25 @@ class LibraryTests(unittest.TestCase):
         with self.store.connect() as db:
             self.assertEqual(db.execute("SELECT revision FROM sections").fetchone()[0],1)
         self.assertEqual(xml.read_bytes(),b"<score-partwise>new revision</score-partwise>")
+    def test_variable_tempo_catalog_and_persisted_record(self):
+        xml=self.library/"song-a"/"partitura_bateria.musicxml"
+        xml.write_text('<score-partwise><part><measure><direction><sound tempo="120"/></direction></measure>'
+                       '<measure><direction><sound tempo="100"/></direction></measure><measure/>'
+                       '<measure><direction><sound tempo="150"/></direction></measure></part></score-partwise>')
+        before=self.snapshot()
+        fingerprint,timing=self.store.item("song-a")
+        self.assertEqual(timing,{**self.timing,"measureBpms":[120,100,100,150]})
+        self.assertEqual(self.store.catalog()["items"][0]["timing"],timing)
+        record={**self.record,"fingerprint":fingerprint,"timing":timing}
+        self.assertEqual(self.put(0,record).status_code,200)
+        self.assertEqual(SectionStore(self.library,self.db).get("song-a")["record"],record)
+        self.assertEqual(self.put(1,{**record,"timing":self.timing}).status_code,409)
+        self.assertEqual(self.snapshot(),before)
+        xml.write_text('<score-partwise><part><measure><note/><direction><sound tempo="120"/></direction></measure>'
+                       '<measure/><measure/><measure/></part></score-partwise>')
+        with self.assertRaises(StoreError):
+            self.store.item("song-a")
+
     def test_preview_font_allowlist(self):
         root=Path(__file__).resolve().parents[1]
         with TestClient(create_app(self.store,*AUTH,ORIGIN,preview_root=root)) as preview:

@@ -9,7 +9,7 @@ import numpy as np
 from music21 import midi
 import xml.etree.ElementTree as ET
 from benchmark_pipeline import events_from_score
-from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid, _choose_research_measure_grids, _release_pre_whisper_cache
+from processor import _build_drum_musicxml, transcribe_drums_and_lyrics, _choose_research_score_grid, _choose_research_measure_grids, _release_pre_whisper_cache, _refine_research_grid_origin
 
 class TripletExportTests(unittest.TestCase):
     def test_default_is_legacy_four(self):
@@ -229,3 +229,57 @@ class TripletExportTests(unittest.TestCase):
                                   for m in root.findall(".//measure")], ["First", "Second Third"])
                 results.append((xml, midi_data))
             self.assertEqual(results[0], results[1])
+
+    def test_phase_refinement_requires_consistent_held_out_improvement(self):
+        origin = .5
+        for delta in (.018, -.018, 0.0):
+            with self.subTest(delta=delta):
+                onsets = [origin + i / 8 + delta for i in range(80)]
+                self.assertAlmostEqual(_refine_research_grid_origin({"kick":onsets}, origin, 120),
+                                       origin + delta, places=3)
+                self.assertAlmostEqual(_refine_research_grid_origin(
+                    {"kick":onsets,"hihat":onsets}, origin, 120), origin + delta, places=3)
+        inconsistent = [origin + i / 8 + (.018 if i < 40 else -.018)
+                        for i in range(80)]
+        self.assertEqual(_refine_research_grid_origin({"kick":inconsistent}, origin, 120), origin)
+        self.assertEqual(_refine_research_grid_origin({"kick":inconsistent[:10]}, origin, 120), origin)
+        self.assertEqual(_refine_research_grid_origin({"kick":[float("nan")]}, origin, 120), origin)
+
+    def test_adaptive_phase_is_shared_by_score_and_audio_offset(self):
+        origin = .5
+        onsets = [origin + .018 + i / 8 for i in range(80)]
+        events = {"kick":onsets, "snare":[], "hihat":[], "tom":[], "crash":[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"DRUMSCRIBE_RESEARCH_ONLY":"1", "DRUMSCRIBE_SCORE_GRID":"adaptive"}), \
+                 patch("processor.librosa.load", return_value=(np.zeros(22050*12),22050)), \
+                 patch("processor.librosa.get_duration", return_value=12.0), \
+                 patch("processor.librosa.beat.beat_track", return_value=(120, np.array([0,1]))), \
+                 patch("processor.librosa.frames_to_time", return_value=np.array([0.0,.5])), \
+                 patch("processor._refine_bpm_from_beats", return_value=120), \
+                 patch("processor._transcribe_drum_events_adtof", return_value=events), \
+                 patch("processor._detect_ghost_snare_times", return_value=set()), \
+                 patch("processor.first_drum_beat_origin", return_value=origin):
+                result = transcribe_drums_and_lyrics("unused.wav", None, "phase", tmp)
+            self.assertAlmostEqual(result["audio_offset_seconds"], .518, places=3)
+            self.assertEqual(result["bpm"], 120)
+            root = ET.parse(Path(tmp)/result["musicxml"]).getroot()
+            self.assertEqual(root.findtext(".//miscellaneous-field[@name='drumscribe-audio-offset-seconds']"), "0.518")
+            actual = events_from_score(root, 120, result["audio_offset_seconds"])
+            self.assertEqual(len(actual), len(onsets))
+            for (piece, at), expected in zip(actual, onsets):
+                self.assertEqual(piece, "kick")
+                self.assertAlmostEqual(at, expected, places=3)
+            mf = midi.MidiFile()
+            mf.open(str(Path(tmp)/result["midi"]))
+            try:
+                mf.read()
+            finally:
+                mf.close()
+            tick = 0
+            hits = []
+            for event in mf.tracks[0].events:
+                if isinstance(event, midi.DeltaTime):
+                    tick += event.time
+                elif event.isNoteOn():
+                    hits.append(tick)
+            self.assertEqual(hits, [120*i for i in range(80)])

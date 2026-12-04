@@ -668,6 +668,48 @@ def _choose_research_score_grid(drum_events, origin, bpm, min_onsets=32):
     return 12 if improved / len(onsets) >= .25 or recovered / len(onsets) >= .15 else 4
 
 
+def _refine_research_grid_origin(drum_events, origin, bpm):
+    """Fit a small, constant phase correction from detector onsets only.
+
+    Train on the early half and require independent improvement on the
+    late half. Keep BPM, bar numbering and the export clock unchanged.
+    This is a timing-residual heuristic, not a ground-truth accuracy score.
+    """
+    if not math.isfinite(origin) or origin < 0 or not math.isfinite(bpm) or bpm <= 0:
+        return origin
+    beat = 60.0 / bpm
+    fine_step = beat / 12
+    onsets = sorted({round(float(t), 3) for times in drum_events.values() for t in times
+                     if math.isfinite(float(t)) and t >= origin - .05
+                     and round((t - origin) / fine_step) >= 0})
+    if len(onsets) < 32 or onsets[-1] - onsets[0] < 8 * beat:
+        return origin
+    midpoint = (onsets[0] + onsets[-1]) / 2
+    early = [t for t in onsets if t < midpoint]
+    late = [t for t in onsets if t >= midpoint]
+    if min(len(early), len(late)) < 16:
+        return origin
+    step = beat / _choose_research_score_grid(drum_events, origin, bpm)
+
+    def mean_error(times, phase):
+        return sum(abs((t - phase) - round((t - phase) / step) * step)
+                   for t in times) / len(times)
+
+    # Limit the correction to 25 ms and to less than half a fine slot.
+    # Do not discard a previously representable initial onset.
+    limit_ms = min(25, int(fine_step * 500))
+    candidates = [origin]
+    for ms in range(-limit_ms, limit_ms + 1):
+        phase = round(origin + ms / 1000, 3)
+        if phase >= 0 and abs(phase - origin) <= .025 and round((onsets[0] - phase) / fine_step) >= 0:
+            candidates.append(phase)
+    best = min(candidates, key=lambda phase: (mean_error(early, phase), abs(phase - origin)))
+    if (mean_error(early, origin) - mean_error(early, best) >= .003
+            and mean_error(late, origin) - mean_error(late, best) >= .003):
+        return best
+    return origin
+
+
 def _choose_research_measure_grids(drum_events, origin, bpm, total_measures):
     """Select local grids without annotations; keep a fixed track tempo and phase."""
     bar_seconds = 240.0 / bpm
@@ -752,6 +794,8 @@ def transcribe_drums_and_lyrics(
     grid_origin = first_drum_beat_origin(y, sr, bpm, beat_times, drum_events)
     requested = os.environ.get("DRUMSCRIBE_SCORE_GRID", "4") if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" else "4"
     adaptive = requested == "adaptive"
+    if adaptive:
+        grid_origin = _refine_research_grid_origin(drum_events, grid_origin, bpm)
     subdivisions = _choose_research_score_grid(drum_events, grid_origin, bpm) if requested == "auto" else (12 if requested in ("12", "adaptive") else 4)
     sec_per_step = sec_per_beat / subdivisions
 

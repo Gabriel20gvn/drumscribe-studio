@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: ${{ fromJSON(github.event_name == 'push' && '["disco","gospel-long"]' || format('["{0}"]', inputs.fixture || 'gospel')) }}
+        fixture: ${{ fromJSON(github.event_name == 'push' && '["disco","gospel","fusionjazz","gospel-long"]' || format('["{0}"]', inputs.fixture || 'gospel')) }}
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       STUDIO_FIXTURE_KIND: ${{ matrix.fixture }}

@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from drum_timing import first_drum_beat_origin
+from drum_timing import first_drum_beat_origin, BarTempoMap
 
 
 class FirstDrumBeatOriginTest(unittest.TestCase):
@@ -30,6 +30,33 @@ class FirstDrumBeatOriginTest(unittest.TestCase):
 
         origin = first_drum_beat_origin(audio, sr, bpm, beats, {"kick": [next_beat]})
         self.assertAlmostEqual(origin, next_beat)
+
+
+class PartialTempoMapTest(unittest.TestCase):
+    def test_missing_beat_and_unobserved_bar_keep_local_clock(self):
+        origin = .25
+        periods = [.51, .49, .5, .51, .49, .5]
+        full = [origin]
+        for period in periods:
+            for _ in range(4):
+                full.append(full[-1] + period)
+        observed = [t for i,t in enumerate(full) if i not in (2,9,10,11)]
+        self.assertIsNone(BarTempoMap.from_tracked_beats(origin,120,observed))
+        clock, report = BarTempoMap.from_partial_beats(origin,120,observed,full[-1])
+        self.assertIsNotNone(clock)
+        self.assertEqual(report["reason"],"accepted")
+        self.assertEqual(report["nominal_bars"],1)
+        self.assertEqual(clock.quarter_microseconds,(510000,490000,500000,510000,490000,500000))
+        self.assertAlmostEqual(clock.seconds_at(24),full[-1])
+        self.assertAlmostEqual(clock.quarter_at(clock.seconds_at(13.5)),13.5)
+
+    def test_sparse_and_off_phase_tracks_rejected(self):
+        clock, report = BarTempoMap.from_partial_beats(0,120,[0,.5,1],12)
+        self.assertIsNone(clock)
+        self.assertEqual(report["reason"],"insufficient_beats")
+        clock, report = BarTempoMap.from_partial_beats(0,120,[.24+i*.5 for i in range(24)],12)
+        self.assertIsNone(clock)
+        self.assertEqual(report["reason"],"ambiguous_phase")
 
 
 if __name__ == '__main__':

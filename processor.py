@@ -420,6 +420,7 @@ def _build_drum_musicxml(
     subdivisions: int = 4,
     measure_grids=None,
     measure_bpms=None,
+    dynamic_clock_report=None,
 ) -> str:
     """
     MusicXML 3.1 com numeração MIDI 1-based (GM MIDI + 1):
@@ -450,6 +451,8 @@ def _build_drum_musicxml(
     creator.text = "DrumScribe AI (Demucs + ADTOF + Whisper)"
     miscellaneous = ET.SubElement(identification, "miscellaneous")
     ET.SubElement(miscellaneous, "miscellaneous-field", name="drumscribe-audio-offset-seconds").text = f"{audio_offset_seconds:.3f}"
+    if dynamic_clock_report is not None:
+        ET.SubElement(miscellaneous, "miscellaneous-field", name="drumscribe-dynamic-clock").text = json.dumps(dynamic_clock_report, separators=(",", ":"))
 
     part_list = ET.SubElement(score, "part-list")
     score_part = ET.SubElement(part_list, "score-part", id="P1")
@@ -822,10 +825,21 @@ def transcribe_drums_and_lyrics(
     clock = None
     measure_bpms = None
     grid_events = drum_events
+    dynamic_clock_report = None
     if requested == "dynamic":
         candidate = BarTempoMap.from_tracked_beats(grid_origin, bpm, beat_times)
-        if (candidate is not None and len(set(candidate.quarter_microseconds)) > 1
-                and candidate.starts[-1] >= duration_sec - 2 * sec_per_measure):
+        strict_reason = ("invalid_or_incomplete_track" if candidate is None else
+                         "constant_tempo" if len(set(candidate.quarter_microseconds)) < 2 else
+                         "insufficient_coverage" if candidate.starts[-1] < duration_sec - 2 * sec_per_measure else
+                         "accepted")
+        if strict_reason == "accepted":
+            dynamic_clock_report = {"method": "strict", "reason": "accepted",
+                                    "supported_bars": len(candidate.quarter_microseconds), "nominal_bars": 0}
+        else:
+            candidate, dynamic_clock_report = BarTempoMap.from_partial_beats(
+                grid_origin, bpm, beat_times, duration_sec)
+        dynamic_clock_report["strict_reason"] = strict_reason
+        if candidate is not None:
             clock = candidate
             # Reuse the established grid selector in nominal-time coordinates.
             # The actual onsets remain untouched for detector diagnostics.
@@ -974,7 +988,7 @@ def transcribe_drums_and_lyrics(
 
     if measure_bpms is not None:
         bpm = measure_bpms[0]  # First exported tempo is also the library's initial BPM.
-    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin, subdivisions=subdivisions, measure_grids=measure_grids, measure_bpms=measure_bpms)
+    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin, subdivisions=subdivisions, measure_grids=measure_grids, measure_bpms=measure_bpms, dynamic_clock_report=dynamic_clock_report)
     xml_path = os.path.join(job_dir, "partitura_bateria.musicxml")
     with open(xml_path, "w", encoding="utf-8") as f:
         f.write(xml_content)

@@ -31,6 +31,8 @@ on:
       - 'Dockerfile.studio-research'
       - 'Dockerfile.studio-research.dockerignore'
       - 'processor.py'
+      - 'drum_timing.py'
+      - 'tests/test_drum_timing.py'
       - 'tests/studio_cgroup.py'
       - 'tests/studio_browser.cjs'
       - 'drum-grid.js'
@@ -77,6 +79,7 @@ jobs:
           python -m pip install numpy==1.26.4 soundfile==0.13.1 fastapi==0.115.12
           python -m unittest discover -s tests -p test_studio_failures.py -v
           python -m unittest discover -s tests -p test_score_timing.py -v
+          python -m unittest discover -s tests -p test_drum_timing.py -v
           case "$STUDIO_FIXTURE_KIND" in
             gospel|gospel-long) track=Gospel; audio_sha=710052e6d696f807f02296492cd0dca4387df999 ;;
             fusionjazz) track=FusionJazz; audio_sha=dc2b338c713da1cd14b163a9f7dd0c9d48954131 ;;
@@ -290,6 +293,10 @@ jobs:
           tempo_marks=[float(s.get("tempo")) for s in root.findall("./part/measure/direction/sound") if s.get("tempo")]
           metrics["tempo_marks"]=len(tempo_marks)
           metrics["dynamic_tempo_active"]=len(set(tempo_marks))>1
+          clock_report=root.findtext(".//miscellaneous-field[@name='drumscribe-dynamic-clock']")
+          if requested_grid=="dynamic":
+              assert clock_report, "Missing dynamic clock decision"
+              metrics["dynamic_clock"]=json.loads(clock_report)
           metrics["requested_grid"]=requested_grid
           metrics["exported_grid"]=int(exported_grid)
           metrics["triplet_measures"]=sum(m.find(".//time-modification") is not None for m in root.findall(".//measure"))

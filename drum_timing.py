@@ -1,6 +1,6 @@
 """Find the first audible drum beat before the model's first detected hit."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 import math
 
 import numpy as np
@@ -55,7 +55,7 @@ class BarTempoMap:
 
     Store integer microseconds per quarter so the MIDI tempo representation
     and the forward/inverse audio-time mapping share a single clock.
-    This is not yet used by the live pipeline or the section player.
+    Used only by the opt-in experimental dynamic score grid.
     """
     def __init__(self, origin, quarter_microseconds):
         self.origin = float(origin)
@@ -103,6 +103,71 @@ class BarTempoMap:
         if any(not 1 <= q <= 0xffffff for q in periods):
             return None
         return cls(origin, periods)
+
+    @classmethod
+    def from_partial_beats(cls, origin, bpm, beat_times, duration):
+        """Estimate supported local bar tempos without renumbering missing beats.
+
+        Keep the score origin fixed. Unsupported bars use nominal tempo.
+        No reference annotations or additional audio inference are used.
+        """
+        report = {"method": "partial", "supported_bars": 0, "nominal_bars": 0}
+        if (not all(math.isfinite(v) for v in (origin, bpm, duration))
+                or origin < 0 or bpm <= 0 or duration <= origin):
+            return None, {**report, "reason": "invalid_timing"}
+        nominal = 60 / bpm
+        nominal_us = round(nominal * 1_000_000)
+        beats = sorted(set(float(t) for t in beat_times if math.isfinite(float(t))
+                           and 0 <= t <= duration))
+        if len(beats) < 10 or not 1 <= nominal_us <= 0xffffff:
+            return None, {**report, "reason": "insufficient_beats"}
+        anchor = min(beats, key=lambda t: abs(t-origin))
+        phase = (anchor-origin) - round((anchor-origin)/nominal)*nominal
+        if abs(phase) > .35 * nominal:
+            return None, {**report, "reason": "ambiguous_phase"}
+
+        periods = []
+        start = origin
+        consecutive = longest_run = 0
+        while start < duration - 1e-6 and len(periods) < 10000:
+            matches = []
+            for q in range(5):
+                target = start + phase + q*nominal
+                i = bisect_left(beats, target)
+                nearby = beats[max(0,i-1):min(len(beats),i+1)]
+                if nearby:
+                    nearest = min(nearby, key=lambda t: abs(t-target))
+                    if abs(nearest-target) <= .28*nominal:
+                        matches.append((q, nearest-phase-start))
+            period_us = nominal_us
+            supported = False
+            # Require observations spanning most of the bar, not one isolated hit.
+            if (len(matches) >= 3 and matches[0][0] <= 1
+                    and matches[-1][0] >= 3
+                    and matches[-1][0]-matches[0][0] >= 3):
+                denom = sum(q*q for q, _ in matches)
+                slope = sum(q*t for q,t in matches)/denom
+                if (.94*nominal <= slope <= 1.06*nominal
+                        and max(abs(t-q*slope) for q,t in matches) <= .10*nominal):
+                    period_us = round(slope*1_000_000)
+                    supported = 1 <= period_us <= 0xffffff
+            if supported:
+                report["supported_bars"] += 1
+                consecutive += 1
+                longest_run = max(longest_run, consecutive)
+            else:
+                period_us = nominal_us
+                report["nominal_bars"] += 1
+                consecutive = 0
+            periods.append(period_us)
+            start += 4*period_us/1_000_000
+        if start < duration-1e-6:
+            return None, {**report, "reason": "duration_limit"}
+        if report["supported_bars"] < 3 or longest_run < 2:
+            return None, {**report, "reason": "insufficient_local_support"}
+        if len(set(periods)) < 2:
+            return None, {**report, "reason": "constant_tempo"}
+        return cls(origin, periods), {**report, "reason": "accepted"}
 
     def seconds_at(self, quarter):
         bar = max(0, min(len(self.quarter_microseconds)-1, math.floor(quarter / 4)))

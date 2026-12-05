@@ -241,7 +241,12 @@ jobs:
           assert expected and actual
           metrics={"reference":"MDB Drums MusicDelta "+track+", CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, per-bar tempo when available, no accuracy threshold; zero-reference classes not interpretable as recall."}
           reference_bpm=metrics["reference_bpm_median"]
-          detected_bpm=metrics["detected_bpm"]
+          clock_report=root.findtext(".//miscellaneous-field[@name='drumscribe-dynamic-clock']")
+          if requested_grid=="dynamic":
+              assert clock_report, "Missing dynamic clock decision"
+              metrics["dynamic_clock"]=json.loads(clock_report)
+          detected_bpm=metrics.get("dynamic_clock",{}).get("nominal_bpm",metrics["detected_bpm"])
+          metrics["nominal_bpm"]=detected_bpm
           ratio=min((0.5,1.0,2.0),key=lambda r:abs(detected_bpm*r-reference_bpm))
           metrics["tempo_octave_comparison"]={"factor":ratio,"adjusted_bpm":detected_bpm*ratio,"relative_error":abs(detected_bpm*ratio-reference_bpm)/reference_bpm}
           metrics["tolerance_sensitivity"]={}
@@ -278,7 +283,7 @@ jobs:
               metrics["raw_adtof_comparison"][str(tolerance)]={"detected":len(raw_events),"matched":matched,"f1":2*matched/(len(raw_events)+len(expected)),"per_class":scores}
           # Compare fixed grids on the same raw detections, without reference-derived parameters.
           metrics["quantization_candidates"]={}
-          beat=60.0/report["bpm"]
+          beat=60.0/detected_bpm
           for subdivisions in (4,6,8,12):
               step=beat/subdivisions
               quantized=sorted({(piece,round((t-offset)/step)) for piece,t in raw_events if t>=offset-.05 and round((t-offset)/step)>=0})
@@ -293,10 +298,9 @@ jobs:
           tempo_marks=[float(s.get("tempo")) for s in root.findall("./part/measure/direction/sound") if s.get("tempo")]
           metrics["tempo_marks"]=len(tempo_marks)
           metrics["dynamic_tempo_active"]=len(set(tempo_marks))>1
-          clock_report=root.findtext(".//miscellaneous-field[@name='drumscribe-dynamic-clock']")
           if requested_grid=="dynamic":
-              assert clock_report, "Missing dynamic clock decision"
-              metrics["dynamic_clock"]=json.loads(clock_report)
+              assert metrics["dynamic_clock"]["selected"] in ("adaptive","dynamic")
+              assert metrics["dynamic_tempo_active"] == (metrics["dynamic_clock"]["selected"]=="dynamic"), "Clock selection/export mismatch"
           metrics["requested_grid"]=requested_grid
           metrics["exported_grid"]=int(exported_grid)
           metrics["triplet_measures"]=sum(m.find(".//time-modification") is not None for m in root.findall(".//measure"))

@@ -28,7 +28,7 @@ from adtof_pytorch import (
     load_pytorch_weights, PeakPicker, FRAME_RNN_THRESHOLDS, LABELS_5,
 )
 from adtof_pytorch.audio import create_adtof_processor
-from drum_timing import first_drum_beat_origin, BarTempoMap
+from drum_timing import first_drum_beat_origin, BarTempoMap, prefer_dynamic_clock
 
 
 def sanitize_filename(name: str) -> str:
@@ -839,6 +839,7 @@ def transcribe_drums_and_lyrics(
             candidate, dynamic_clock_report = BarTempoMap.from_partial_beats(
                 grid_origin, bpm, beat_times, duration_sec)
         dynamic_clock_report["strict_reason"] = strict_reason
+        dynamic_clock_report["nominal_bpm"] = bpm
         if candidate is not None:
             clock = candidate
             # Reuse the established grid selector in nominal-time coordinates.
@@ -851,6 +852,20 @@ def transcribe_drums_and_lyrics(
             measure_bpms = tuple(bpms[min(i, len(bpms)-1)] for i in range(total_measures))
     measure_grids = (_choose_research_measure_grids(grid_events, grid_origin, bpm, total_measures)
                      if adaptive else [subdivisions] * total_measures)
+    if clock is not None:
+        fixed_measures = max(1, int(math.ceil(effective_duration / sec_per_measure)))
+        fixed_grids = _choose_research_measure_grids(drum_events, grid_origin, bpm, fixed_measures)
+        accepted, selection = prefer_dynamic_clock(
+            drum_events, grid_origin, bpm, fixed_grids, clock, measure_grids)
+        dynamic_clock_report["selection"] = selection
+        dynamic_clock_report["selected"] = "dynamic" if accepted else "adaptive"
+        if not accepted:
+            clock = None
+            measure_bpms = None
+            total_measures = fixed_measures
+            measure_grids = fixed_grids
+    elif dynamic_clock_report is not None:
+        dynamic_clock_report["selected"] = "adaptive"
     total_steps = total_measures * 4 * subdivisions
 
     grid: Dict[int, set] = {}

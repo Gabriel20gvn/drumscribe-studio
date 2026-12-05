@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from drum_timing import first_drum_beat_origin, BarTempoMap
+from drum_timing import first_drum_beat_origin, BarTempoMap, prefer_dynamic_clock
 
 
 class FirstDrumBeatOriginTest(unittest.TestCase):
@@ -57,6 +57,34 @@ class PartialTempoMapTest(unittest.TestCase):
         clock, report = BarTempoMap.from_partial_beats(0,120,[.24+i*.5 for i in range(24)],12)
         self.assertIsNone(clock)
         self.assertEqual(report["reason"],"ambiguous_phase")
+
+
+class HybridClockTest(unittest.TestCase):
+    def test_selects_variable_clock_for_variable_onsets(self):
+        clock = BarTempoMap(.25, [500000,520000,480000,510000]*3)
+        onsets = [clock.seconds_at(i/4) for i in range(192)]
+        accepted, report = prefer_dynamic_clock(
+            {"kick":onsets}, .25,120,[4]*13,clock,[4]*12)
+        self.assertTrue(accepted, report)
+        self.assertEqual(report["dynamic"]["lost_or_merged"],0)
+
+    def test_preserves_constant_clock_despite_denser_candidate(self):
+        clock = BarTempoMap(.25, [500000,520000,480000,510000]*3)
+        onsets = [.25+i*.125 for i in range(192)]
+        accepted, report = prefer_dynamic_clock(
+            {"kick":onsets}, .25,120,[4]*12,clock,[12]*12)
+        self.assertFalse(accepted, report)
+        self.assertEqual(report["reason"],"conservative_fixed_fallback")
+
+    def test_rejects_sparse_and_lost_hits(self):
+        clock = BarTempoMap(.25, [510000]*3)
+        accepted, _ = prefer_dynamic_clock({"kick":[.25,1.]},.25,120,[4]*3,clock,[4]*3)
+        self.assertFalse(accepted)
+        onsets = [.25+i*.125 for i in range(192)]
+        accepted, report = prefer_dynamic_clock(
+            {"kick":onsets},.25,120,[4]*12,clock,[4]*3)
+        self.assertFalse(accepted, report)
+        self.assertGreater(report["dynamic"]["lost_or_merged"],report["fixed"]["lost_or_merged"])
 
 
 if __name__ == '__main__':

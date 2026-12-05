@@ -176,3 +176,55 @@ class BarTempoMap:
     def quarter_at(self, seconds):
         bar = max(0, min(len(self.quarter_microseconds)-1, bisect_right(self.starts, seconds)-1))
         return 4*bar + (seconds-self.starts[bar]) * 1_000_000 / self.quarter_microseconds[bar]
+
+
+def prefer_dynamic_clock(drum_events, origin, bpm, fixed_grids, clock, dynamic_grids):
+    """Compare two export grids using only raw detector times, not labels of truth.
+
+    Require improved actual-grid and common straight-grid residuals. The
+    second criterion prevents a denser notation from winning merely because
+    it has more possible note positions. Reject extra lost/merged hits.
+    """
+    beat = 60.0 / bpm
+    events = sorted({(piece, float(t)) for piece, times in drum_events.items()
+                     for t in times if math.isfinite(float(t)) and float(t) >= origin-.05},
+                    key=lambda item: (item[1], item[0]))
+    if len(events) < 32 or events[-1][1]-events[0][1] < 8*beat:
+        return False, {"reason": "insufficient_detector_support", "hits": len(events)}
+    midpoint = (events[0][1]+events[-1][1])/2
+
+    def measure(grids, position, seconds):
+        errors = [0.,0.]
+        straight = [0.,0.]
+        counts = [0,0]
+        used = set()
+        lost = 0
+        for piece, t in events:
+            half = int(t >= midpoint)
+            counts[half] += 1
+            q = position(t)
+            straight[half] += abs(t-seconds(round(q*4)/4))
+            step = round(q*12)
+            if 0 <= step < len(grids)*48 and grids[step//48] == 4:
+                step = round(q*4)*3
+            if not 0 <= step < len(grids)*48 or (piece,step) in used:
+                lost += 1
+                errors[half] += .1
+                continue
+            used.add((piece,step))
+            errors[half] += abs(t-seconds(step/12))
+        n = sum(counts)
+        return {"mean_ms": 1000*sum(errors)/n,
+                "straight_ms": 1000*sum(straight)/n,
+                "half_ms": [1000*v/max(1,c) for v,c in zip(errors,counts)],
+                "half_hits": counts, "lost_or_merged": lost}
+
+    fixed = measure(fixed_grids, lambda t:(t-origin)/beat, lambda q:origin+q*beat)
+    dynamic = measure(dynamic_grids, clock.quarter_at, clock.seconds_at)
+    accepted = (min(fixed["half_hits"]) >= 16
+                and fixed["mean_ms"]-dynamic["mean_ms"] >= 1.5
+                and fixed["straight_ms"]-dynamic["straight_ms"] >= 2.
+                and dynamic["lost_or_merged"] <= fixed["lost_or_merged"]
+                and all(b <= a+1. for a,b in zip(fixed["half_ms"],dynamic["half_ms"])))
+    return accepted, {"reason": "better_detector_alignment" if accepted else "conservative_fixed_fallback",
+                      "fixed": fixed, "dynamic": dynamic, "hits": len(events)}

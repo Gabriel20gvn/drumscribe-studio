@@ -15,7 +15,7 @@ on:
       score_grid:
         description: 'Experimental subdivisions per quarter note'
         type: choice
-        options: ['4', '12', 'auto', 'adaptive']
+        options: ['4', '12', 'auto', 'adaptive', 'dynamic']
         default: '4'
       lazy_models:
         description: 'Load models sequentially'
@@ -56,7 +56,7 @@ jobs:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       STUDIO_FIXTURE_KIND: ${{ matrix.fixture }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
-      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && 'adaptive' || inputs.score_grid || '4' }}
+      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && 'dynamic' || inputs.score_grid || '4' }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -230,13 +230,13 @@ jobs:
           root=ET.parse("studio-results/score.musicxml").getroot()
           requested_grid=os.environ["DRUMSCRIBE_SCORE_GRID"]
           exported_grid=root.findtext(".//divisions")
-          assert exported_grid in ("4","12") and (requested_grid=="auto" or (requested_grid=="adaptive" and exported_grid=="12") or exported_grid==requested_grid), "Requested grid not exported"
+          assert exported_grid in ("4","12") and (requested_grid=="auto" or (requested_grid in ("adaptive","dynamic") and exported_grid=="12") or exported_grid==requested_grid), "Requested grid not exported"
           offset=float(root.findtext(".//miscellaneous-field[@name='drumscribe-audio-offset-seconds']"))
           p=Path("studio-results/report.json")
           report=json.loads(p.read_text())
           actual=events_from_score(root,report["bpm"],offset)
           assert expected and actual
-          metrics={"reference":"MDB Drums MusicDelta "+track+", CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, fixed tempo grid, no accuracy threshold; zero-reference classes not interpretable as recall."}
+          metrics={"reference":"MDB Drums MusicDelta "+track+", CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, per-bar tempo when available, no accuracy threshold; zero-reference classes not interpretable as recall."}
           reference_bpm=metrics["reference_bpm_median"]
           detected_bpm=metrics["detected_bpm"]
           ratio=min((0.5,1.0,2.0),key=lambda r:abs(detected_bpm*r-reference_bpm))
@@ -287,6 +287,9 @@ jobs:
                   entry["metrics"][str(tolerance)]={"matched":matched,"f1":2*matched/(len(candidate)+len(expected)),"per_class":scores}
               metrics["quantization_candidates"][str(subdivisions)]=entry
           metrics["quantization_warning"]="Offline fixed-grid simulation using detected BPM and origin; not actual MusicXML, MIDI, tuplet engraving or playback validation."
+          tempo_marks=[float(s.get("tempo")) for s in root.findall("./part/measure/direction/sound") if s.get("tempo")]
+          metrics["tempo_marks"]=len(tempo_marks)
+          metrics["dynamic_tempo_active"]=len(set(tempo_marks))>1
           metrics["requested_grid"]=requested_grid
           metrics["exported_grid"]=int(exported_grid)
           metrics["triplet_measures"]=sum(m.find(".//time-modification") is not None for m in root.findall(".//measure"))

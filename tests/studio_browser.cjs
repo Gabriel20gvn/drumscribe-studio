@@ -79,12 +79,22 @@ const fs=require("node:fs");
   await page.locator("#studio-audio").click();
   await page.waitForFunction(()=>Number.isFinite(audio.duration)&&audio.duration>0);
   if(triplet){
-   await page.evaluate(async()=>{audio.muted=true;audio.currentTime=timing.offset+240/timing.bpm+0.1;await audio.play()});
+   await page.evaluate(async()=>{audio.muted=true;audio.currentTime=barBoundaries(timing)[1]+0.1;await audio.play()});
    const start=await page.evaluate(()=>audio.currentTime);
    await page.waitForFunction(t=>audio.currentTime>t+0.15,start);
    await page.evaluate(()=>audio.pause());
    assert.equal(await page.locator("#score-current").textContent(),"2");
    assert.equal(await page.locator("#staff .preview-cursor").isVisible(),true);
+   const tempoCheck=await page.evaluate(bytes=>{
+    const xml=new DOMParser().parseFromString(new TextDecoder().decode(new Uint8Array(bytes)),"application/xml");
+    let bpm=timing.bpm;
+    const expected=[...xml.querySelectorAll("part > measure")].map(m=>{
+     for(const sound of m.querySelectorAll("direction > sound[tempo]"))bpm=Number(sound.getAttribute("tempo"));
+     return bpm;
+    });
+    return {expected,actual:timing.measureBpms??Array(timing.measures).fill(timing.bpm)};
+   },[...score]);
+   assert.deepEqual(tempoCheck.actual,tempoCheck.expected);
    console.log("Triplet grid, AlphaTab bar count and audio-follow playback verified");
   }
   assert.equal((await ctx.request.get(origin+"/api/studio/media/"+s.id+"/meta.json")).status(),404);

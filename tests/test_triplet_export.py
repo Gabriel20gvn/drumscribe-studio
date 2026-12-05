@@ -338,3 +338,39 @@ class TripletExportTests(unittest.TestCase):
             self.assertEqual(len(actual), len(expected))
             for a, e in zip(actual, expected):
                 self.assertAlmostEqual(a, e, places=6)
+
+    def test_dynamic_pipeline_tracks_bar_tempo_and_legacy_opt_out(self):
+        origin = .25
+        periods = [.5, .52, .48, .51]
+        beats = [origin]
+        for period in periods:
+            for _ in range(4):
+                beats.append(beats[-1]+period)
+        clock = BarTempoMap.from_tracked_beats(origin, 120, beats)
+        onsets = [clock.seconds_at(i/4) for i in range(64)]
+        events = {"kick":onsets, "snare":[], "hihat":[], "tom":[], "crash":[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode, research in (("dynamic","1"),("dynamic","0"),("adaptive","1")):
+                with patch.dict(os.environ, {"DRUMSCRIBE_RESEARCH_ONLY":research, "DRUMSCRIBE_SCORE_GRID":mode}), \
+                     patch("processor.librosa.load", return_value=(np.zeros(22050*9),22050)), \
+                     patch("processor.librosa.get_duration", return_value=beats[-1]), \
+                     patch("processor.librosa.beat.beat_track", return_value=(120, np.arange(len(beats)))), \
+                     patch("processor.librosa.frames_to_time", return_value=np.array(beats)), \
+                     patch("processor._refine_bpm_from_beats", return_value=120), \
+                     patch("processor._transcribe_drum_events_adtof", return_value=events), \
+                     patch("processor._detect_ghost_snare_times", return_value=set()), \
+                     patch("processor.first_drum_beat_origin", return_value=origin), \
+                     patch("processor._refine_research_grid_origin", return_value=origin):
+                    result = transcribe_drums_and_lyrics("unused.wav", None, "dynamic", tmp)
+                root = ET.parse(Path(tmp)/result["musicxml"]).getroot()
+                tempos = root.findall("./part/measure/direction/sound")
+                if mode=="dynamic" and research=="1":
+                    self.assertEqual(len(tempos),4)
+                    self.assertEqual(result["measures"],4)
+                    actual = sorted(at for piece, at in events_from_score(root,result["bpm"],origin))
+                    self.assertEqual(len(actual),len(onsets))
+                    for a,e in zip(actual,onsets):
+                        self.assertAlmostEqual(a,e,places=6)
+                else:
+                    self.assertEqual(len(tempos),1)
+                    self.assertEqual(root.findtext(".//divisions"), "4" if research=="0" else "12")

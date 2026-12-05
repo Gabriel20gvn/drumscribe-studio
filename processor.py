@@ -28,7 +28,7 @@ from adtof_pytorch import (
     load_pytorch_weights, PeakPicker, FRAME_RNN_THRESHOLDS, LABELS_5,
 )
 from adtof_pytorch.audio import create_adtof_processor
-from drum_timing import first_drum_beat_origin
+from drum_timing import first_drum_beat_origin, BarTempoMap
 
 
 def sanitize_filename(name: str) -> str:
@@ -811,15 +811,31 @@ def transcribe_drums_and_lyrics(
     )
     grid_origin = first_drum_beat_origin(y, sr, bpm, beat_times, drum_events)
     requested = os.environ.get("DRUMSCRIBE_SCORE_GRID", "4") if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" else "4"
-    adaptive = requested == "adaptive"
+    adaptive = requested in ("adaptive", "dynamic")
     if adaptive:
         grid_origin = _refine_research_grid_origin(drum_events, grid_origin, bpm)
-    subdivisions = _choose_research_score_grid(drum_events, grid_origin, bpm) if requested == "auto" else (12 if requested in ("12", "adaptive") else 4)
+    subdivisions = _choose_research_score_grid(drum_events, grid_origin, bpm) if requested == "auto" else (12 if requested in ("12", "adaptive", "dynamic") else 4)
     sec_per_step = sec_per_beat / subdivisions
 
     effective_duration = max(sec_per_measure, duration_sec - grid_origin)
     total_measures = max(1, int(math.ceil(effective_duration / sec_per_measure)))
-    measure_grids = (_choose_research_measure_grids(drum_events, grid_origin, bpm, total_measures)
+    clock = None
+    measure_bpms = None
+    grid_events = drum_events
+    if requested == "dynamic":
+        candidate = BarTempoMap.from_tracked_beats(grid_origin, bpm, beat_times)
+        if (candidate is not None and len(set(candidate.quarter_microseconds)) > 1
+                and candidate.starts[-1] >= duration_sec - 2 * sec_per_measure):
+            clock = candidate
+            # Reuse the established grid selector in nominal-time coordinates.
+            # The actual onsets remain untouched for detector diagnostics.
+            grid_events = {piece: [grid_origin + clock.quarter_at(float(t)) * sec_per_beat
+                                   for t in times if math.isfinite(float(t))]
+                           for piece, times in drum_events.items()}
+            total_measures = max(1, math.ceil(clock.quarter_at(duration_sec) / 4 - 1e-9))
+            bpms = clock.bpms
+            measure_bpms = tuple(bpms[min(i, len(bpms)-1)] for i in range(total_measures))
+    measure_grids = (_choose_research_measure_grids(grid_events, grid_origin, bpm, total_measures)
                      if adaptive else [subdivisions] * total_measures)
     total_steps = total_measures * 4 * subdivisions
 
@@ -835,7 +851,8 @@ def transcribe_drums_and_lyrics(
                 # Decide the destination measure on the common fine clock.
                 # This avoids treating a hit near a boundary as part of a
                 # different grid from the one that will export it.
-                fine_step = int(round((t - grid_origin) / sec_per_step))
+                position = clock.quarter_at(t) if clock is not None else (t-grid_origin)/sec_per_beat
+                fine_step = int(round(position * 12))
                 if not 0 <= fine_step < total_steps:
                     continue
                 idx = fine_step // 48
@@ -843,7 +860,7 @@ def transcribe_drums_and_lyrics(
                 if local_grid == 12:
                     step = fine_step
                 else:
-                    step = int(round((t - grid_origin) / (sec_per_beat / 4))) * 3
+                    step = int(round(position * 4)) * 3
             else:
                 step = int(round((t - grid_origin) / sec_per_step))
             if 0 <= step < total_steps:
@@ -881,13 +898,13 @@ def transcribe_drums_and_lyrics(
                     w_start = float(w.get("start", 0.0))
                     w_text = w.get("word", "").strip()
                     if w_text:
-                        m_idx = max(0, int((w_start - grid_origin) // sec_per_measure))
+                        m_idx = max(0, math.floor(clock.quarter_at(w_start) / 4)) if clock is not None else max(0, int((w_start - grid_origin) // sec_per_measure))
                         lyrics_by_measure.setdefault(m_idx, []).append(w_text)
             else:
                 s_start = float(seg.get("start", 0.0))
                 s_text = seg.get("text", "").strip()
                 if s_text:
-                    m_idx = max(0, int((s_start - grid_origin) // sec_per_measure))
+                    m_idx = max(0, math.floor(clock.quarter_at(s_start) / 4)) if clock is not None else max(0, int((s_start - grid_origin) // sec_per_measure))
                     lyrics_by_measure.setdefault(m_idx, []).append(s_text)
 
     if progress_cb:
@@ -955,7 +972,9 @@ def transcribe_drums_and_lyrics(
     if subdivisions == 4:
         midi_score.append(midi_part)
 
-    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin, subdivisions=subdivisions, measure_grids=measure_grids)
+    if measure_bpms is not None:
+        bpm = measure_bpms[0]  # First exported tempo is also the library's initial BPM.
+    xml_content = _build_drum_musicxml(title, bpm, measures_events, lyrics_by_measure, grid_origin, subdivisions=subdivisions, measure_grids=measure_grids, measure_bpms=measure_bpms)
     xml_path = os.path.join(job_dir, "partitura_bateria.musicxml")
     with open(xml_path, "w", encoding="utf-8") as f:
         f.write(xml_content)
@@ -965,7 +984,7 @@ def transcribe_drums_and_lyrics(
         # Common 12-slot clock even when a measure uses straight notation.
         midi_events = [[(duration * (12 // local_grid), hits) for duration, hits in events]
                        for events, local_grid in zip(measures_events, measure_grids)]
-        _write_triplet_drum_midi(mid_path, bpm, midi_events)
+        _write_triplet_drum_midi(mid_path, bpm, midi_events, measure_bpms=measure_bpms)
     else:
         midi_score.write("midi", fp=mid_path)
 

@@ -59,6 +59,7 @@ jobs:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       STUDIO_FIXTURE_KIND: ${{ matrix.fixture }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
+      DRUMSCRIBE_TOM_SWEEP: '1'
       DRUMSCRIBE_SCORE_GRID: ${{ matrix.grid }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
@@ -138,7 +139,7 @@ jobs:
           start() {
             docker run -d --name drumscribe-studio-ci --init --memory="${STUDIO_MEMORY_GIB}g" --memory-swap="${STUDIO_MEMORY_GIB}g" --cpus=2 --pids-limit=1024 --cap-drop ALL --security-opt no-new-privileges \
               -p 127.0.0.1:8765:8765 -v drumscribe-ci-data:/data -v drumscribe-ci-cache:/home/drumscribe/.cache \
-              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE -e DRUMSCRIBE_LAZY_MODELS -e DRUMSCRIBE_BOUNDED_AUDIO -e DRUMSCRIBE_SCORE_GRID drumscribe-studio-ci
+              -e DRUMSCRIBE_USER -e DRUMSCRIBE_PASSWORD -e DRUMSCRIBE_ORIGIN -e DRUMSCRIBE_RESEARCH_ONLY -e DRUMSCRIBE_STUDIO_MODE -e DRUMSCRIBE_LAZY_MODELS -e DRUMSCRIBE_BOUNDED_AUDIO -e DRUMSCRIBE_SCORE_GRID -e DRUMSCRIBE_TOM_SWEEP drumscribe-studio-ci
             for i in $(seq 1 60); do
               if curl -fsS -u "$DRUMSCRIBE_USER:$DRUMSCRIBE_PASSWORD" "$DRUMSCRIBE_ORIGIN/api/studio" -o /dev/null; then return 0; fi
               sleep 1
@@ -186,6 +187,7 @@ jobs:
           docker exec drumscribe-studio-ci python -m pip freeze > studio-results/pipeline-dependencies.txt
           docker exec drumscribe-studio-ci /opt/structure-venv/bin/python -m pip freeze > studio-results/structure-dependencies.txt
           docker exec drumscribe-studio-ci cat /data/studio/research_raw_drum_events.json > studio-results/raw-drum-events.json
+          docker exec drumscribe-studio-ci cat /data/studio/research_tom_thresholds.json > "$RUNNER_TEMP/tom-thresholds.json"
           docker logs drumscribe-studio-ci > studio-results/server-first.log 2>&1
           docker inspect --format '{{.State.OOMKilled}}' drumscribe-studio-ci | grep -x false
           docker rm -f drumscribe-studio-ci
@@ -290,6 +292,15 @@ jobs:
               scores=compare(expected,raw_events,tolerance)
               matched=sum(v["matched"] for v in scores.values())
               metrics["raw_adtof_comparison"][str(tolerance)]={"detected":len(raw_events),"matched":matched,"f1":2*matched/(len(raw_events)+len(expected)),"per_class":scores}
+          # Same model activations, change only the tom peak-picking threshold.
+          candidates=json.loads((Path(os.environ["RUNNER_TEMP"])/"tom-thresholds.json").read_text())
+          assert set(candidates)=={"0.20","0.26","0.32","0.38","0.44"}
+          assert sorted(candidates["0.32"])==sorted(raw["tom"]), "Tom baseline mismatch"
+          metrics["tom_threshold_sweep"]={}
+          for threshold,times in candidates.items():
+              candidate=[("tom",float(t)) for t in times]
+              metrics["tom_threshold_sweep"][threshold]={str(tol):compare(expected,candidate,tol)["tom"] for tol in (.025,.05,.1)}
+          metrics["tom_threshold_warning"]="Same activations and chunk ownership; only the tom peak threshold varies. Exploratory evaluation, not a selected threshold or a change to exported notes."
           # Compare fixed grids on the same raw detections, without reference-derived parameters.
           metrics["quantization_candidates"]={}
           beat=60.0/detected_bpm
@@ -332,6 +343,7 @@ jobs:
             cat studio-results/container-final-state.json
             cat studio-results/cgroup-final-raw.txt
           fi
+          rm -f "$RUNNER_TEMP/tom-thresholds.json"
           docker rm -f drumscribe-studio-ci || true
           docker volume rm drumscribe-ci-data drumscribe-ci-cache || true
       - name: Save research diagnostics

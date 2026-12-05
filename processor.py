@@ -312,6 +312,19 @@ def separate_with_demucs(wav_path: str, job_dir: str, model: str = "htdemucs", p
     return {"wav": stems, "mp3": mp3_stems}
 
 
+def _research_tom_threshold_candidates(activations, valid_start, valid_end, chunk_offset):
+    """Evaluate only the tom channel on identical model activations, no extra inference."""
+    tom_index = LABELS_5.index(47)
+    tom = activations[..., tom_index:tom_index+1]
+    thresholds = (.20, .26, .32, .38, .44)
+    return {
+        f"{threshold:.2f}": [float(chunk_offset+t)
+                              for t in PeakPicker(thresholds=[threshold], fps=100).pick(tom, labels=[47])[0][47]
+                              if valid_start <= chunk_offset+t < valid_end]
+        for threshold in thresholds
+    }
+
+
 def _transcribe_drum_events_adtof(drums_wav: str, job_dir: str, preloaded=None) -> Dict[str, List[float]]:
     """Run the trained five-class model in bounded chunks of the Demucs drum stem."""
     weights_path = get_default_weights_path()
@@ -331,6 +344,9 @@ def _transcribe_drum_events_adtof(drums_wav: str, job_dir: str, preloaded=None) 
     pitch_to_piece = {35: "kick", 38: "snare", 47: "tom", 42: "hihat", 49: "crash"}
     events: Dict[str, List[float]] = {piece: [] for piece in pitch_to_piece.values()}
     chunk_file = os.path.join(job_dir, "adtof_chunk.wav")
+    tom_sweep = (os.environ.get("DRUMSCRIBE_RESEARCH_ONLY") == "1" and
+                 os.environ.get("DRUMSCRIBE_TOM_SWEEP") == "1")
+    tom_candidates = {key: [] for key in ("0.20", "0.26", "0.32", "0.38", "0.44")} if tom_sweep else None
 
     try:
         with sf.SoundFile(drums_wav) as audio:
@@ -350,6 +366,10 @@ def _transcribe_drum_events_adtof(drums_wav: str, job_dir: str, preloaded=None) 
                 valid_start = start / sr
                 valid_end = min(len(audio), start + chunk_frames) / sr
                 chunk_offset = read_start / sr
+                if tom_candidates is not None:
+                    for key, times in _research_tom_threshold_candidates(
+                            activations, valid_start, valid_end, chunk_offset).items():
+                        tom_candidates[key].extend(times)
                 for pitch, times in picked.items():
                     for relative_time in times:
                         absolute_time = chunk_offset + relative_time
@@ -358,6 +378,11 @@ def _transcribe_drum_events_adtof(drums_wav: str, job_dir: str, preloaded=None) 
     finally:
         if os.path.exists(chunk_file):
             os.remove(chunk_file)
+    if tom_candidates is not None:
+        if sorted(tom_candidates["0.32"]) != sorted(events["tom"]):
+            raise RuntimeError("Tom threshold baseline differs from standard ADTOF")
+        with open(os.path.join(job_dir, "research_tom_thresholds.json"), "w", encoding="utf-8") as diagnostic:
+            json.dump(tom_candidates, diagnostic, separators=(",", ":"))
     return events
 
 

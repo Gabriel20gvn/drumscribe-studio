@@ -374,3 +374,20 @@ class TripletExportTests(unittest.TestCase):
                 else:
                     self.assertEqual(len(tempos),1)
                     self.assertEqual(root.findtext(".//divisions"), "4" if research=="0" else "12")
+
+
+    def test_tom_threshold_sweep_same_activation_and_chunk_boundary(self):
+        from processor import _research_tom_threshold_candidates
+        from adtof_pytorch import LABELS_5, FRAME_RNN_THRESHOLDS, PeakPicker
+        x = np.zeros((1,100,5), dtype=np.float32)
+        i = LABELS_5.index(47)
+        x[0,20,i] = .28
+        x[0,50,i] = .60
+        x[0,90,i] = .60  # excluded by the chunk's ownership boundary
+        x[0,35,LABELS_5.index(38)] = .95  # snare must not become a tom
+        candidates = _research_tom_threshold_candidates(x,10.,10.8,10.)
+        self.assertEqual(candidates["0.20"],[10.2,10.5])
+        self.assertEqual(candidates["0.32"],[10.5])
+        self.assertEqual(candidates["0.44"],[10.5])
+        baseline = PeakPicker(thresholds=FRAME_RNN_THRESHOLDS,fps=100).pick(x,labels=LABELS_5)[0][47]
+        self.assertEqual(candidates["0.32"],[10.+v for v in baseline if v<.8])

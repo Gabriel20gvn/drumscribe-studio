@@ -94,6 +94,8 @@ class Studio:
                        DRUMSCRIBE_STRUCTURE_PYTHON=self.worker_python,HF_HUB_DISABLE_TELEMETRY="1")
             if os.environ.get("DRUMSCRIBE_RESEARCH_ONLY")=="1":
                 env["DRUMSCRIBE_RESEARCH_ONLY"]="1"
+            if env.get("DRUMSCRIBE_RESEARCH_ONLY")=="1" and os.environ.get("DRUMSCRIBE_TOM_SWEEP")=="1":
+                env["DRUMSCRIBE_TOM_SWEEP"]="1"
             # Forward only the explicit experimental optimization switches, never arbitrary environment variables.
             if os.environ.get("DRUMSCRIBE_LAZY_MODELS")=="1":
                 env["DRUMSCRIBE_LAZY_MODELS"]="1"
@@ -126,6 +128,13 @@ class Studio:
                 temp=self.root/"research_raw_drum_events.tmp"
                 shutil.copyfile(raw_events,temp)
                 temp.replace(diagnostic)
+                if env.get("DRUMSCRIBE_TOM_SWEEP")=="1":
+                    source=job/"research_tom_thresholds.json"
+                    require(source.is_file() and not source.is_symlink() and source.stat().st_size<=1024*1024,
+                            "Missing or oversized tom threshold diagnostic")
+                    temp=self.root/"research_tom_thresholds.tmp"
+                    shutil.copyfile(source,temp)
+                    temp.replace(self.root/"research_tom_thresholds.json")
             staged=job/"publish";staged.mkdir()
             for name in names:shutil.copyfile(job/name,staged/name)
             meta={"id":item,"title":title,"musicxml":r["musicxml"],"midi":r["midi"],"zip":r["zip"],

@@ -8,9 +8,9 @@ on:
         options: ['5', '4']
         default: '4'
       fixture:
-        description: 'Licensed Gospel, FusionJazz, Disco or repeated Gospel resource stress fixture'
+        description: 'Licensed MDB Drums recording or repeated Gospel resource stress fixture'
         type: choice
-        options: ['gospel', 'fusionjazz', 'disco', 'gospel-long']
+        options: ['gospel', 'fusionjazz', 'disco', 'gospel-long', 'latinjazz', 'grunge']
         default: 'gospel'
       score_grid:
         description: 'Experimental subdivisions per quarter note'
@@ -53,12 +53,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: ${{ fromJSON(github.event_name == 'push' && '["disco","gospel","fusionjazz","gospel-long"]' || format('["{0}"]', inputs.fixture || 'gospel')) }}
+        # Preserve regression tracks and add paired, previously unused evaluation tracks.
+        include: ${{ fromJSON(github.event_name == 'push' && '[{"fixture":"disco","grid":"dynamic"},{"fixture":"gospel","grid":"dynamic"},{"fixture":"fusionjazz","grid":"dynamic"},{"fixture":"gospel-long","grid":"dynamic"},{"fixture":"latinjazz","grid":"adaptive"},{"fixture":"latinjazz","grid":"dynamic"},{"fixture":"grunge","grid":"adaptive"},{"fixture":"grunge","grid":"dynamic"}]' || format('[{{"fixture":"{0}","grid":"{1}"}}]', inputs.fixture || 'gospel', inputs.score_grid || '4')) }}
     env:
       STUDIO_MEMORY_GIB: ${{ inputs.memory_gib || '4' }}
       STUDIO_FIXTURE_KIND: ${{ matrix.fixture }}
       DRUMSCRIBE_BOUNDED_AUDIO: '1'
-      DRUMSCRIBE_SCORE_GRID: ${{ github.event_name == 'push' && 'dynamic' || inputs.score_grid || '4' }}
+      DRUMSCRIBE_SCORE_GRID: ${{ matrix.grid }}
       DRUMSCRIBE_LAZY_MODELS: ${{ (github.event_name == 'push' || inputs.lazy_models) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +85,8 @@ jobs:
             gospel|gospel-long) track=Gospel; audio_sha=710052e6d696f807f02296492cd0dca4387df999 ;;
             fusionjazz) track=FusionJazz; audio_sha=dc2b338c713da1cd14b163a9f7dd0c9d48954131 ;;
             disco) track=Disco; audio_sha=b0d066485216ce47e5ec9c3ce01369c3c816fc68 ;;
+            latinjazz) track=LatinJazz; audio_sha=1639b9cefdf17cb5174883af2c4b5b2e562a0600 ;;
+            grunge) track=Grunge; audio_sha=168f198a2a0cc6e3825e09034aa60c05de3d1a37 ;;
             *) exit 1 ;;
           esac
           echo "STUDIO_TRACK=$track" >> "$GITHUB_ENV"
@@ -225,6 +228,8 @@ jobs:
               "Gospel":("09975477f7d272ddc61c8974fda95d955db3ae28","70e4c077e6b1e00b58340e59310567b9aedfb890"),
               "FusionJazz":("1c45e479251e23399057eb134bcc8f28d20893f4","813df715425df708b5d728bb4f3f4a05deb9195c"),
               "Disco":("edf3def06fd1f3f0381bb902f30c020e3a768a1b","bbdcde23b20eb46e0d9b7ad5bbf52a3109f0aa4c"),
+              "LatinJazz":("1008a42ce2d9891b12f03d521b2fdbbed49af7b8","a88b72d50bddaee24fc97dfed3772867251ae35b"),
+              "Grunge":("8b646287a054ef95278d7deb0fae918c64a7bf37","33788ac4d60e48a065e8d9e3b072de012697c8ca"),
           }[track]
           rows=verified("reference-class.txt",class_sha)
           assert all(label in labels for _,label in rows)
@@ -240,6 +245,10 @@ jobs:
           actual=events_from_score(root,report["bpm"],offset)
           assert expected and actual
           metrics={"reference":"MDB Drums MusicDelta "+track+", CC BY-NC-SA 4.0","reference_bpm_median":60/statistics.median(b-a for a,b in zip(beats,beats[1:])),"detected_bpm":report["bpm"],"offset_seconds":offset,"expected_notes":len(expected),"detected_notes":len(actual),"tolerance_seconds":0.1,"per_class":compare(expected,actual,.1),"limitations":"CY mapped to crash as a coarse cymbal proxy; quantized MusicXML timing, per-bar tempo when available, no accuracy threshold; zero-reference classes not interpretable as recall."}
+          metrics["evaluation_group"]="new_paired_tracks" if track in ("LatinJazz","Grunge") else "prior_regression_tracks"
+          metrics["dataset_source"]="https://github.com/CarlSouthall/MDBDrums/tree/b29e2d63c3a023506f4bf353c5b2e8a558eed135"
+          metrics["dataset_attribution"]="C. Southall, C. Wu, A. Lerch, J. Hockman, MDB Drums (ISMIR 2017), CC BY-NC-SA 4.0"
+          metrics["paired_run_warning"]="Adaptive and hybrid runs generate independently; compare raw detection metrics as well as score metrics."
           reference_bpm=metrics["reference_bpm_median"]
           clock_report=root.findtext(".//miscellaneous-field[@name='drumscribe-dynamic-clock']")
           if requested_grid=="dynamic":
@@ -329,7 +338,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: drumscribe-${{ env.STUDIO_FIXTURE_KIND }}-${{ env.STUDIO_MEMORY_GIB }}gib
+          name: drumscribe-${{ env.STUDIO_FIXTURE_KIND }}-${{ env.DRUMSCRIBE_SCORE_GRID }}-${{ env.STUDIO_MEMORY_GIB }}gib
           path: studio-results/
           retention-days: 3
           if-no-files-found: warn

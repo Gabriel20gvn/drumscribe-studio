@@ -1,22 +1,8 @@
 [
   {
-    "id": "1796918384_331ade",
-    "title": "ADAI Music - Aguardo o Dia (Ao Vivo)",
-    "bpm": 70.0,
-    "measures": 97,
-    "audio_offset_seconds": 24.14,
-    "created_at": 1796918385.5284069,
-    "musicxml": "library/1796918384_331ade/partitura_bateria.musicxml",
-    "audio_mp3": {
-      "drums": "library/1796918384_331ade/drums.mp3",
-      "no_drums": "library/1796918384_331ade/no_drums.mp3",
-      "vocals": "library/1796918384_331ade/vocals.mp3"
-    }
-  },
-  {
     "id": "1795440286_cab177",
     "title": "Ryan Ofei - Celebrate (Official Music Video)",
-    "bpm": 79.0,
+    "bpm": 79,
     "measures": 54,
     "audio_offset_seconds": 13.17,
     "created_at": 1795440286.9762094,
@@ -44,7 +30,7 @@
   {
     "id": "1795361378_f79240",
     "title": "O Leão E A Igreja (feat. Nívea Soares) (Ao Vivo)",
-    "bpm": 128.0,
+    "bpm": 128,
     "measures": 139,
     "audio_offset_seconds": 8.14,
     "created_at": 1795361380.1880252,

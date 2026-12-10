@@ -1,5 +1,19 @@
 [
   {
+    "id": "1796919700_5a36ac",
+    "title": "ADAI Music - Aguardo o Dia (Ao Vivo)",
+    "bpm": 140.0,
+    "measures": 194,
+    "audio_offset_seconds": 24.14,
+    "created_at": 1796919702.8242936,
+    "musicxml": "library/1796919700_5a36ac/partitura_bateria.musicxml",
+    "audio_mp3": {
+      "drums": "library/1796919700_5a36ac/drums.mp3",
+      "no_drums": "library/1796919700_5a36ac/no_drums.mp3",
+      "vocals": "library/1796919700_5a36ac/vocals.mp3"
+    }
+  },
+  {
     "id": "1795440286_cab177",
     "title": "Ryan Ofei - Celebrate (Official Music Video)",
     "bpm": 79,

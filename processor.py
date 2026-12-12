@@ -804,6 +804,21 @@ def _release_pre_whisper_cache(job_dir):
             pass  # Missing files or unsupported advice do not affect inference.
 
 
+def _validate_bpm_override(value: Optional[float]) -> Optional[float]:
+    """Validate an explicit constant quarter-note tempo; None retains auto."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("BPM manual deve estar entre 30 e 300.")
+    try:
+        bpm = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("BPM manual deve estar entre 30 e 300.") from exc
+    if not math.isfinite(bpm) or not 30.0 <= bpm <= 300.0:
+        raise ValueError("BPM manual deve estar entre 30 e 300.")
+    return bpm
+
+
 def transcribe_drums_and_lyrics(
     drums_wav: str,
     vocals_wav: Optional[str],
@@ -812,20 +827,28 @@ def transcribe_drums_and_lyrics(
     whisper_model_name: str = "small",
     language: str = "pt",
     progress_cb: Optional[Callable[[int, str], None]] = None,
-    preloaded_models=None
+    preloaded_models=None,
+    bpm_override: Optional[float] = None
 ) -> Dict[str, Any]:
+    bpm_override = _validate_bpm_override(bpm_override)
     if progress_cb:
         progress_cb(60, "Analisando andamento (BPM) e golpes de bateria com ADTOF...")
 
     y, sr = librosa.load(drums_wav, sr=22050, mono=True)
     duration_sec = librosa.get_duration(y=y, sr=sr)
 
-    tempo_est, beat_frames = librosa.beat.beat_track(y=y, sr=sr, start_bpm=128.0)
-    bpm = float(np.atleast_1d(tempo_est)[0])
-    beat_times = librosa.frames_to_time(beat_frames, sr=sr)
-    bpm = _refine_bpm_from_beats(bpm, beat_times)
-    if bpm < 60 or bpm > 210 or math.isnan(bpm):
-        bpm = 120.0
+    if bpm_override is None:
+        tempo_est, beat_frames = librosa.beat.beat_track(y=y, sr=sr, start_bpm=128.0)
+        bpm = float(np.atleast_1d(tempo_est)[0])
+        beat_times = librosa.frames_to_time(beat_frames, sr=sr)
+        bpm = _refine_bpm_from_beats(bpm, beat_times)
+        if bpm < 60 or bpm > 210 or math.isnan(bpm):
+            bpm = 120.0
+    else:
+        # Re-track beat phase at the chosen tempo; do not scale the audio.
+        tempo_est, beat_frames = librosa.beat.beat_track(y=y, sr=sr, bpm=bpm_override)
+        beat_times = librosa.frames_to_time(beat_frames, sr=sr)
+        bpm = bpm_override
 
     sec_per_beat = 60.0 / bpm
     sec_per_measure = sec_per_beat * 4.0
@@ -851,7 +874,8 @@ def transcribe_drums_and_lyrics(
     measure_bpms = None
     grid_events = drum_events
     dynamic_clock_report = None
-    if requested == "dynamic":
+    # An explicit BPM is a constant clock, even in dynamic research mode.
+    if requested == "dynamic" and bpm_override is None:
         candidate = BarTempoMap.from_tracked_beats(grid_origin, bpm, beat_times)
         strict_reason = ("invalid_or_incomplete_track" if candidate is None else
                          "constant_tempo" if len(set(candidate.quarter_microseconds)) < 2 else
@@ -1280,8 +1304,10 @@ def process_full_pipeline(
     github_token: Optional[str] = None,
     github_repo: str = "Gabriel20gvn/drumscribe-studio",
     progress_cb: Optional[Callable[[int, str], None]] = None,
-    preloaded_models=None
+    preloaded_models=None,
+    bpm_override: Optional[float] = None
 ) -> Dict[str, Any]:
+    bpm_override = _validate_bpm_override(bpm_override)
     if uploaded_media_path and os.path.exists(uploaded_media_path):
         if progress_cb:
             progress_cb(12, "Convertendo arquivo enviado para WAV...")
@@ -1312,7 +1338,8 @@ def process_full_pipeline(
         whisper_model_name=whisper_model,
         language=language,
         progress_cb=progress_cb,
-        preloaded_models=preloaded_models
+        preloaded_models=preloaded_models,
+        **({"bpm_override": bpm_override} if bpm_override is not None else {})
     )
 
     if progress_cb:

@@ -76,11 +76,16 @@ jobs:
         run: node --test tests/structure_sections.test.cjs
       - name: Build isolated CPU research image
         run: docker build -f Dockerfile.studio-research -t drumscribe-studio-ci .
+      - name: Verify MusicXML and manual BPM in restricted image
+        run: |
+          docker run --rm --network none --memory="${STUDIO_MEMORY_GIB}g" --memory-swap="${STUDIO_MEMORY_GIB}g" --cpus=2 --pids-limit=1024 --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$PWD/benchmark_pipeline.py,dst=/app/benchmark_pipeline.py,readonly" \
+            --mount "type=bind,src=$PWD/tests/test_score_timing.py,dst=/tmp/test_score_timing.py,readonly" \
+            drumscribe-studio-ci python -m unittest discover -s /tmp -p test_score_timing.py -v
       - name: Prepare licensed fixture and browser
         run: |
           python -m pip install numpy==1.26.4 soundfile==0.13.1 fastapi==0.115.12
           python -m unittest discover -s tests -p test_studio_failures.py -v
-          python -m unittest discover -s tests -p test_score_timing.py -v
           python -m unittest discover -s tests -p test_drum_timing.py -v
           case "$STUDIO_FIXTURE_KIND" in
             gospel|gospel-long) track=Gospel; audio_sha=710052e6d696f807f02296492cd0dca4387df999 ;;
@@ -336,8 +341,8 @@ jobs:
           docker logs drumscribe-studio-ci > studio-results/server-final.log 2>&1 || true
           # Capture live cgroup data before cleanup, including failed generation.
           # Diagnostic failures must not hide the original test result.
-          if docker inspect drumscribe-studio-ci >/dev/null 2>&1; then
-            docker inspect --format '{{json .State}}' drumscribe-studio-ci > studio-results/container-final-state.json
+          if docker container inspect drumscribe-studio-ci >/dev/null 2>&1; then
+            docker container inspect --format '{{json .State}}' drumscribe-studio-ci > studio-results/container-final-state.json
             docker exec -i -e STUDIO_MEMORY_GIB drumscribe-studio-ci python - < tests/studio_cgroup.py > studio-results/cgroup-final.txt 2>&1 || true
             docker exec drumscribe-studio-ci sh -c 'for f in memory.max memory.swap.max memory.current memory.peak memory.events cpu.max; do echo "=== $f"; cat "/sys/fs/cgroup/$f"; done' > studio-results/cgroup-final-raw.txt 2>&1 || true
             cat studio-results/container-final-state.json

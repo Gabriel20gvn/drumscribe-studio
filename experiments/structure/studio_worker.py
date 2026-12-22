@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 import sys
 import torch
-from processor import process_full_pipeline
+from processor import process_full_pipeline, _validate_bpm_override
 from experiments.structure.pipeline_sections import add_sections
 
 def main():
     job=Path(sys.argv[1]).resolve()
+    # Both the combined worker and the split coordinator share this job directory.
+    bpm_override=_validate_bpm_override(json.loads((job/"options.json").read_text(encoding="utf-8"))["bpm_override"])
     torch.set_num_threads(2)
     assert not torch.cuda.is_available()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"zerogpu"))
@@ -53,7 +55,7 @@ def main():
     pipeline_started=time.monotonic()
     result=process_full_pipeline(url="",job_dir=str(job),uploaded_media_path=str(job/"upload.wav"),
         uploaded_media_name="audio.wav",preloaded_models=models,base_dir=None,github_token=None,
-        progress_cb=lambda pct,msg:progress(f"Gerando partitura · {pct}% · {msg}"))
+        bpm_override=bpm_override,progress_cb=lambda pct,msg:progress(f"Gerando partitura · {pct}% · {msg}"))
     if result.get("cloud_synced") or result.get("library_id"):raise RuntimeError("Unexpected publication")
     pipeline_seconds=time.monotonic()-pipeline_started
     del models

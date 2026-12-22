@@ -19,6 +19,7 @@ on:
       - 'tests/studio_fixture.py'
       - 'tests/test_studio_environment.py'
       - 'tests/test_studio_limits.py'
+      - 'tests/test_studio_bpm.py'
       - 'tests/studio_restart.cjs'
 permissions:
   contents: read
@@ -80,6 +81,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_studio_environment.py -v
           python -m unittest discover -s tests -p test_studio_limits.py -v
+          python -m unittest discover -s tests -p test_studio_bpm.py -v
           python -m unittest discover -s tests -p test_studio_memory.py -v
           python - <<'PY'
           import os, subprocess, tempfile

@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -28,6 +29,16 @@ MAX_ITEMS=20
 MAX_LIBRARY=2*1024*1024*1024
 MAX_OUTPUT=384*1024*1024
 AUDIO_NAMES={"drums.mp3","no_drums.mp3","vocals.mp3","bass.mp3","other.mp3"}
+
+def validate_bpm_override(value):
+    """Match the engine bounds without importing the model stack into the API."""
+    if value is None:return None
+    if isinstance(value,bool):raise StoreError(400,"BPM manual deve estar entre 30 e 300.")
+    try:bpm=float(value)
+    except (TypeError,ValueError,OverflowError) as exc:
+        raise StoreError(400,"BPM manual deve estar entre 30 e 300.") from exc
+    require(math.isfinite(bpm) and 30<=bpm<=300,"BPM manual deve estar entre 30 e 300.")
+    return bpm
 
 def check_wav(data):
     try:
@@ -61,7 +72,8 @@ class Studio:
         require(Path(self.worker_python).is_file() and os.access(self.worker_python,os.X_OK),
                 "Python do ambiente de estrutura indisponível")
         self.lock=threading.Lock();self.state={"status":"idle"}
-    def start(self,data,title):
+    def start(self,data,title,bpm_override=None):
+        bpm_override=validate_bpm_override(bpm_override)
         check_wav(data)
         with self.lock:
             require(self.state["status"]!="running","Já existe um processamento",429)
@@ -71,10 +83,12 @@ class Studio:
             require(shutil.disk_usage(self.root).free>MIN_FREE,"Espaço livre insuficiente",507)
             item=uuid.uuid4().hex
             folder=self.jobs/item;folder.mkdir()
-            try:(folder/"upload.wav").write_bytes(data)
+            try:
+                (folder/"upload.wav").write_bytes(data)
+                (folder/"options.json").write_text(json.dumps({"bpm_override":bpm_override},allow_nan=False),encoding="utf-8")
             except Exception:
                 shutil.rmtree(folder,ignore_errors=True);raise
-            self.state={"status":"running","id":item,"phase":"Preparando áudio"}
+            self.state={"status":"running","id":item,"phase":"Preparando áudio","bpm_override":bpm_override}
             return item
     def status(self):
         with self.lock:
@@ -89,6 +103,8 @@ class Studio:
         state={"status":"failed","id":item,"detail":"Não foi possível gerar a partitura."}
         published=False
         try:
+            bpm_override=validate_bpm_override(json.loads((job/"options.json").read_text(encoding="utf-8"))["bpm_override"])
+            state["bpm_override"]=bpm_override
             env={k:v for k,v in os.environ.items() if k in {"PATH","HOME","USERPROFILE","SYSTEMROOT","TMPDIR","TEMP","TMP","VIRTUAL_ENV","LD_LIBRARY_PATH","XDG_CACHE_HOME","HF_HOME","TORCH_HOME","LANG","LC_ALL"}}
             env.update(PYTHONPATH=str(REPO),CUDA_VISIBLE_DEVICES="",OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",
                        DRUMSCRIBE_STRUCTURE_PYTHON=self.worker_python,HF_HUB_DISABLE_TELEMETRY="1")
@@ -111,6 +127,8 @@ class Studio:
                     os.killpg(proc.pid,signal.SIGKILL);proc.wait();raise RuntimeError("Worker timeout")
                 if code:raise RuntimeError("Worker failed")
             data=json.loads((job/"result.json").read_text());r=data["result"]
+            # Do not publish a result that silently ignored an explicit tempo.
+            require(bpm_override is None or r["bpm"]==bpm_override,"Manual BPM mismatch")
             data.setdefault("performance",{}).update(memory.report(),architecture=self.mode)
             require(r["musicxml"]=="partitura_bateria.musicxml" and r["midi"]=="partitura_bateria.mid","Unexpected output")
             require(r["zip"]=="audio_kit_bateria.zip" and set(r["audio_mp3"].values())==AUDIO_NAMES,"Unexpected audio outputs")
@@ -139,7 +157,7 @@ class Studio:
             for name in names:shutil.copyfile(job/name,staged/name)
             meta={"id":item,"title":title,"musicxml":r["musicxml"],"midi":r["midi"],"zip":r["zip"],
                   "audio_mp3":r["audio_mp3"],"bpm":r["bpm"],"measures":r["measures"],
-                  "audio_offset_seconds":r["audio_offset_seconds"]}
+                  "audio_offset_seconds":r["audio_offset_seconds"],"bpm_override":bpm_override}
             (staged/"meta.json").write_text(json.dumps(meta,ensure_ascii=False))
             record=None
             section_diagnostic=data.get("section_error_type") or "analysis_unavailable"
@@ -160,7 +178,7 @@ class Studio:
                 except Exception as exc:section_diagnostic="record_save:"+type(exc).__name__
             if not saved:print("Section fallback:",section_diagnostic,flush=True)
             state={"status":"completed","id":item,"sections":"suggested" if saved else "manual",
-                   "measures":meta["measures"],"bpm":meta["bpm"],"output_bytes":output_bytes,"performance":data.get("performance",{})}
+                   "measures":meta["measures"],"bpm":meta["bpm"],"bpm_override":bpm_override,"output_bytes":output_bytes,"performance":data.get("performance",{})}
             if not saved:state["section_diagnostic"]=section_diagnostic
         except Exception as exc:
             print("Experimental worker failure:",type(exc).__name__,str(exc)[:160],flush=True)
@@ -170,11 +188,15 @@ class Studio:
             with self.lock:self.state=state
     def register(self,app,authorize):
         @app.get("/api/studio",dependencies=[Depends(authorize)])
-        def config():return {"experimental":True,"max_bytes":MAX_UPLOAD,"max_seconds":MAX_SECONDS}
+        def config():return {"experimental":True,"max_bytes":MAX_UPLOAD,"max_seconds":MAX_SECONDS,
+                             "bpm_override":{"min":30,"max":300,"default":None}}
         @app.get("/api/studio/status",dependencies=[Depends(authorize)])
         def status():return self.status()
         @app.post("/api/studio/generate",dependencies=[Depends(authorize)],status_code=202)
-        async def generate(request:Request,background:BackgroundTasks,title:str="Música experimental"):
+        async def generate(request:Request,background:BackgroundTasks,title:str="Música experimental",bpm_override:str|None=None):
+            # Reject invalid/ambiguous tempo before receiving an audio body.
+            require(len(request.query_params.getlist("bpm_override"))<=1,"Informe apenas um BPM manual.")
+            bpm_override=validate_bpm_override(bpm_override)
             require(request.headers.get("content-type","").split(";")[0] in ("audio/wav","audio/x-wav","application/octet-stream"),"Envie WAV",415)
             length=request.headers.get("content-length","")
             require(length.isascii() and length.isdigit() and len(length)<=9,"Content-Length obrigatório",411)
@@ -184,9 +206,9 @@ class Studio:
                 require(len(body)+len(chunk)<=MAX_UPLOAD,"Limite de 64 MiB",413);body.extend(chunk)
             require(len(body)==int(length),"Tamanho inválido")
             title=title.strip()[:100] or "Música experimental"
-            item=self.start(bytes(body),title)
+            item=self.start(bytes(body),title,bpm_override)
             background.add_task(self.run,item,title)
-            return {"id":item,"status":"running"}
+            return {"id":item,"status":"running","bpm_override":bpm_override}
         @app.get("/api/studio/media/{item}/{name}",dependencies=[Depends(authorize)])
         def media(item:str,name:str):
             self.store.score(item)
